@@ -33,7 +33,17 @@ export function checkServerHomeBundle(serverDir: string): {
   violations: { asset: string; marker: string }[]
 }
 export const ZOD_MARKERS: readonly string[]
-export function budgetViolation(gzipBytes: number, budget: number | null | undefined): string | null
+export function budgetViolation(
+  gzipBytes: number,
+  budget: number | null | undefined,
+  scope?: string,
+): string | null
+export const IDLE_SOURCES: readonly RegExp[]
+export function idleEntries(clientDir: string): string[]
+export function automaticScripts(
+  clientDir: string,
+  hydration: readonly string[],
+): { files: string[]; gzipBytes: number }
 export function readPerformanceOptions(
   distDir: string,
 ): { prerender?: boolean; homeScriptGzipBudget?: number | null } | null

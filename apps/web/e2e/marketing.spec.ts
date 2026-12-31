@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
+import { PROJECT_GEO_FACTS } from '../scripts/geo-facts.project.mjs'
+import { SAMPLE_GAMES } from '../src/features/chess/data/samples.ts'
+import { HABITS } from '../src/features/chess/habits.ts'
+import { PLANS } from '../src/features/chess/plans.ts'
+import { hydrated } from './fixtures.ts'
 import { defaultLocale, otherLocales, urlPrefix } from './locales.ts'
 
 // 营销站（openspec add-marketing-i18n-seo tasks.md 3.1、3.3、3.4、3.5）：首页区块、博客、法律页与文档站，
@@ -12,9 +17,22 @@ for (const lang of [defaultLocale, ...otherLocales]) {
     expect(response?.status()).toBe(200)
     await expect(page.locator('html')).toHaveAttribute('lang', lang)
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-    for (const id of ['features', 'pricing', 'testimonials', 'faq']) {
-      await expect(page.locator(`section#${id}`)).toBeVisible()
-    }
+    // 本站首页：两种交来对局的方式、示例对局、走棋前六问、预告价格表。内容取自页面自己的数据，改内容不用改用例
+    await hydrated(page)
+    for (const field of ['input[name="username"]', 'textarea[name="pgn"]'])
+      await expect(page.locator(field)).toBeVisible()
+    // Chess.com、Lichess 与粘贴棋谱各一个提交按钮，水合后都能点
+    const submits = page.locator('form:has(input[name="username"], textarea[name="pgn"]) button')
+    await expect(submits).toHaveCount(3)
+    for (const button of await submits.all()) await expect(button).toBeEnabled()
+    for (const { id } of SAMPLE_GAMES)
+      await expect(page.locator(`a[href="${prefix}/chess-review?sample=${id}"]`)).toBeVisible()
+    for (const { name } of Object.values(HABITS))
+      await expect(page.getByRole('heading', { level: 3, name, exact: true })).toBeVisible()
+    for (const { name, price } of PLANS)
+      await expect(
+        page.getByRole('columnheader', { name }).filter({ hasText: price }),
+      ).toBeVisible()
     // 页脚的法律页链接带当前语言前缀
     await expect(page.locator(`footer a[href="${prefix}/legal/refund"]`)).toBeVisible()
   })
@@ -70,7 +88,16 @@ for (const lang of [defaultLocale, ...otherLocales]) {
     }
   })
 
-  test(`博客列表、文章与标签（${lang}）`, async ({ page }) => {
+  test(`博客列表、文章与标签（${lang}，当前 ${templateConfig.features.blog}）`, async ({
+    page,
+  }) => {
+    if (!templateConfig.features.blog) {
+      for (const path of ['/blog', '/blog/welcome', '/blog/tags/guide'])
+        expect((await page.goto(`${prefix}${path}`))?.status(), path).toBe(404)
+      await page.goto(prefix || '/')
+      await expect(page.locator(`a[href="${prefix}/blog"]`)).toHaveCount(0)
+      return
+    }
     await page.goto(`${prefix}/blog`)
     await expect(page.locator('html')).toHaveAttribute('lang', lang)
     const post = page.locator(`a[href="${prefix}/blog/welcome"]`).first()
@@ -91,11 +118,19 @@ for (const lang of [defaultLocale, ...otherLocales]) {
       const response = await page.goto(`${prefix}/legal/${slug}`)
       expect(response?.status(), slug).toBe(200)
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      // 每页的要点登记在 geo-facts.project.mjs，与上线检查核对同一份
+      const registered = PROJECT_GEO_FACTS[`${prefix}/legal/${slug}`]
+      const facts: readonly string[] = Array.isArray(registered) ? registered : []
+      expect(facts.length, `${slug} 没有登记要点`).toBeGreaterThan(0)
+      for (const fact of facts) await expect(page.locator('article')).toContainText(fact)
     }
-    // 退款政策说明默认不退款与申请途径（tasks.md 3.5）
     const article = page.locator('article')
-    await expect(article).toContainText(lang === 'zh' ? '默认不退款' : 'not refunded by default')
-    await expect(article).toContainText(lang === 'zh' ? '申请退款' : 'Request refund')
+    // 开了收费，退款政策就要写明默认不退款与申请途径（tasks.md 3.5）；没开时不能让人去申请
+    const request = lang === 'zh' ? '申请退款' : 'Request refund'
+    if (templateConfig.billing.enabled) {
+      await expect(article).toContainText(lang === 'zh' ? '默认不退款' : 'not refunded by default')
+      await expect(article).toContainText(request)
+    } else await expect(article).not.toContainText(request)
     // 模板占位邮箱不公开展示，配置真实地址后才显示。
     if (/@example\./.test(templateConfig.app.supportEmail)) {
       await expect(article).not.toContainText(templateConfig.app.supportEmail)

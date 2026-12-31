@@ -8,8 +8,9 @@
 // 0.5.6：zod 检查改看「水合闭包」——静态闭包加上水合入口直接 import() 的分包（TanStack Start 入口立即动态加载
 // StartClient 与整棵路由树，水合必然下载）；发现 zod 时按 sourcemap 列出引用 zod 的源文件，便于定位
 // （0.5.8 起只列生成代码实际使用 zod 绑定的文件）。
+// 空闲后自动加载的全站横幅（IDLE_SOURCES）访客同样会下载：水合闭包与「再加上它们」两个数都打印，都不得超出预算。
 // 用法：node scripts/check-home-bundle.mjs [dist/client] [dist/server]；`pnpm build` 在预渲染后自动执行。
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, posix, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
@@ -61,6 +62,39 @@ export const HYDRATION_SOURCES = [
     pattern: /(?:^|\/)(?:better-auth\/dist\/client\/|features\/auth\/auth-client\.ts)/,
   },
 ]
+
+/** 水合后浏览器空闲时，不用访客操作就会 import() 的模块。新增这类加载时加进来，否则体积漏算 */
+export const IDLE_SOURCES = [/(?:^|\/)features\/app-shell\/site-banners\.tsx$/]
+
+/** IDLE_SOURCES 所在的分包（按 sourcemap 查找）；有一项找不到时抛错，避免改名后漏算 */
+export function idleEntries(clientDir) {
+  const assets = readdirSync(join(clientDir, 'assets'))
+    .filter((name) => name.endsWith('.js'))
+    .map((name) => `/assets/${name}`)
+  return IDLE_SOURCES.map((pattern) => {
+    const asset = assets.find((file) =>
+      mapSources(clientDir, file).some((source) => pattern.test(source)),
+    )
+    if (!asset)
+      throw new Error(
+        `找不到空闲后加载的模块 ${pattern} 所在的分包：改名或删除后同步更新 check-home-bundle.mjs 的 IDLE_SOURCES`,
+      )
+    return asset
+  })
+}
+
+function gzipTotal(clientDir, files) {
+  return files.reduce(
+    (total, asset) => total + gzipSync(readFileSync(join(clientDir, asset)), { level: 9 }).length,
+    0,
+  )
+}
+
+/** 首页自动下载的全部脚本：水合闭包加上空闲后加载的模块 */
+export function automaticScripts(clientDir, hydration) {
+  const files = staticClosure(clientDir, [...hydration, ...idleEntries(clientDir)])
+  return { files, gzipBytes: gzipTotal(clientDir, files) }
+}
 
 function mapSources(clientDir, asset) {
   const mapFile = join(clientDir, `${asset}.map`)
@@ -284,10 +318,10 @@ function mergeViolations(main, zod) {
 }
 
 /** 预算检查：budget 为 null 时不检查；返回超出时的说明，未超出返回 null */
-export function budgetViolation(gzipBytes, budget) {
+export function budgetViolation(gzipBytes, budget, scope = '首页水合要下载的全部脚本') {
   if (budget === null || budget === undefined) return null
   return gzipBytes > budget
-    ? `首页水合要下载的全部脚本 gzip 合计 ${gzipBytes} B，超出预算 ${budget} B（template.config.ts marketing.performance.homeScriptGzipBudget）`
+    ? `${scope} gzip 合计 ${gzipBytes} B，超出预算 ${budget} B（template.config.ts marketing.performance.homeScriptGzipBudget）`
     : null
 }
 
@@ -333,6 +367,24 @@ if (isMain(import.meta.url)) {
   const budget = options?.homeScriptGzipBudget ?? null
   // 预算管的是首帧后自动下载的全部脚本（水合闭包），不只是 HTML 里直接引用的那些
   const overBudget = budgetViolation(hydrationGzipBytes, budget)
+  let automatic = null
+  try {
+    automatic = automaticScripts(clientDir, hydration)
+    const over = budgetViolation(
+      automatic.gzipBytes,
+      budget,
+      '首页自动下载的全部脚本（含空闲后加载的横幅）',
+    )
+    if (over && !overBudget) {
+      console.error(`首页包检查失败：${over}`)
+      process.exitCode = 1
+    }
+  } catch (error) {
+    // 没设预算的项目不要求有横幅分包，只提示
+    const report = budget === null ? console.warn : console.error
+    report(`首页包检查${budget === null ? '警告' : '失败'}：${error.message}`)
+    if (budget !== null) process.exitCode = 1
+  }
   // zod 标记只在项目设置了首页包预算（选择接受首页包约束）时判失败，否则只警告：
   // 衍生项目的首页可能在浏览器端用 zod 校验表单，升级模板不应因此构建失败
   const zod = all.filter(({ marker }) => ZOD_MARKERS.includes(marker))
@@ -387,7 +439,10 @@ if (isMain(import.meta.url)) {
   } else if (process.exitCode !== 1) {
     console.log(
       `首页包检查通过：${files.length} 个脚本，gzip 合计 ${gzipBytes} B` +
-        `；水合闭包 ${hydration.length} 个脚本，gzip 合计 ${hydrationGzipBytes} B${budget === null ? '' : ` / 预算 ${budget} B`}`,
+        `；水合闭包 ${hydration.length} 个脚本，gzip 合计 ${hydrationGzipBytes} B${budget === null ? '' : ` / 预算 ${budget} B`}` +
+        (automatic
+          ? `；含空闲后加载的横幅共 ${automatic.files.length} 个脚本，gzip 合计 ${automatic.gzipBytes} B`
+          : ''),
     )
     console.log(`服务端首页闭包检查通过：${server?.files.length} 个模块`)
   }

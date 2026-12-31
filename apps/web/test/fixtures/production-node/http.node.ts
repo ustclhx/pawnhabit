@@ -374,16 +374,15 @@ it('serves production SSR, Server Function RPC, static assets and no-DB prerende
     expect(page.status).toBe(307)
     expect(page.headers.get('location')).toBe(`/login?redirect=${encodeURIComponent(path)}`)
   }
-  // 函数中间件里的真实错误（文件空间中间件的参数校验失败）：带不带框架头，都由框架序列化返回，不被守卫改成 400；
+  // 函数中间件里的真实错误（空间中间件的参数校验失败）：带不带框架头，都由框架序列化返回，不被守卫改成 400；
   // 内容由统一出口（server/public-error.ts）换成固定错误，不含参数校验的细节。
   // 守卫只在框架没有给出任何 Response 时介入，不看状态码；函数代码设置的 5xx 同样不改动（单测覆盖）。
-  // 没有页面用到文件空间时（关闭收费与 AI），这个函数不进产物
-  const storageId = ids.get('getFileStorageUsage')
-  for (const headers of storageId
-    ? [sameOrigin, { ...sameOrigin, 'x-tsr-serverFn': 'true' }]
-    : []) {
-    const middlewareError = await fetch(`${base}/_serverFn/${storageId}`, {
-      headers,
+  // 用空间页的数据函数：每个项目都有；文件空间的函数在关闭收费与 AI 时不进产物。
+  const workspacePageId = ids.get('getWorkspacePage')
+  expect(workspacePageId).toBeDefined()
+  for (const headers of [sameOrigin, { ...sameOrigin, 'x-tsr-serverFn': 'true' }]) {
+    const middlewareError = await fetch(`${base}/_serverFn/${workspacePageId}`, {
+      headers: { ...headers, cookie },
     })
     expect(middlewareError.status).not.toBe(400)
     expect(middlewareError.headers.get('x-tss-serialized')).toBe('true')

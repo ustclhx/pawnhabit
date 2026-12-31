@@ -7,7 +7,7 @@ import templateConfig from '../../../template.config.ts'
 import { adminMessage, fixtureDb, hydrated, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
-// admin-charts-console 任务 5.1–5.3：侧栏 8 个栏目、同栏目页面顶部的页内标签、旧地址照常打开并高亮所在栏目与标签，
+// admin-charts-console 任务 5.1–5.3：侧栏栏目（功能全开时 8 个）、同栏目页面顶部的页内标签、旧地址照常打开并高亮所在栏目与标签，
 // 手机上导航收进抽屉（点链接后关闭，焦点回到菜单按钮）。设 EVIDENCE_DIR 时写入浅深色、1440 与 390、中英文截图。
 
 const evidenceDir = resolve(
@@ -48,7 +48,8 @@ const SECTIONS = [
   ...(templateConfig.billing.enabled ? ['admin_nav_models'] : []),
   'admin_nav_settings',
   'admin_nav_audit',
-  'admin_nav_developer',
+  // 栏目里只有 Webhook 事件（计费）与管理员 MCP 的页面，都没有时整个栏目不出现
+  ...(templateConfig.billing.enabled || adminMcp ? ['admin_nav_developer'] : []),
 ]
 
 /** 旧地址 → 所在栏目与页内标签（只有一个页面的栏目不显示标签条） */
@@ -133,7 +134,7 @@ async function shoot(page: Page, name: string) {
   await page.emulateMedia({ colorScheme: 'light' })
 }
 
-test('桌面侧栏 8 个栏目；每个旧地址照常打开，所在栏目与页内标签高亮', async ({ browser }) => {
+test('桌面侧栏各栏目；每个旧地址照常打开，所在栏目与页内标签高亮', async ({ browser }) => {
   test.setTimeout(240_000)
   const { context, page } = await adminPage(browser, 'en-US', { width: 1440, height: 900 })
   try {

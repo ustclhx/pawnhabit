@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { DEFAULT_FREE_FEATURES } from '@pawnhabit/entitlements'
 import { expect, test } from '@playwright/test'
+import templateConfig from '../../../template.config.ts'
 import { fixtureDb, grantStepUp, register, simulateClientIp } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 test('admin can save model selections, retain historical keys and explicitly remove them', async ({
   page,
 }) => {
+  test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有套餐管理页')
   const sql = fixtureDb()
   const email = `admin-plans-${randomUUID()}@example.com`
   const planId = randomUUID()

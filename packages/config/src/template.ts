@@ -79,7 +79,7 @@ export interface MarketingProduct<L extends string = string> {
  * 预渲染营销页的首屏关键路径（apps/web 构建后处理，只改写预渲染 HTML）：
  * - hydration：eager 照常输出 modulepreload 与水合入口；after-paint 去掉 modulepreload，首次内容绘制后再加载入口
  * - criticalCss：full 内联整份样式表；used 只内联该页用到的规则，完整样式表在首次内容绘制后加载
- * - homeScriptGzipBudget：首页首帧后自动下载的全部脚本（水合闭包）gzip 合计上限（字节），null 不检查
+ * - homeScriptGzipBudget：首页首帧后自动下载的全部脚本（水合闭包，以及再加上空闲后加载的横幅）gzip 合计上限（字节），null 不检查
  */
 export interface MarketingPerformance {
   readonly hydration: 'eager' | 'after-paint'

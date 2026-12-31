@@ -6,6 +6,7 @@ import {
   useRouterState,
 } from '@tanstack/react-router'
 import { RootError, RootNotFound } from '../features/app-shell/root-fallbacks.project.tsx'
+import { SiteBannersLoader } from '../features/app-shell/site-banners-loader.tsx'
 import { getDocumentLang } from '../features/i18n/document-lang.isomorphic.ts'
 import { privateMeta } from '../features/seo/metadata.ts'
 import { getSeoOrigin } from '../features/seo/origin.functions.ts'
@@ -21,7 +22,8 @@ export const Route = createRootRoute({
     documentLang: getDocumentLang(location.pathname),
   }),
   loader: async () => {
-    // 本站不发公告、不接统计：根布局不读公告、不读会话，只读站点地址；这些组件会让首页脚本超出上限。
+    // 本站不接统计。根布局不读公告、不读会话，只读站点地址：公告与代登录提示由横幅在水合后自己读取
+    // （site-banners-loader.tsx），打开页面时服务端不为它们查库。
     // 根加载数据会进入公开页的 HTML，这里不放任何会话相关的内容。
     return { appUrl: await getSeoOrigin() }
   },
@@ -86,6 +88,8 @@ function RootComponent() {
   })
   return (
     <RootDocument htmlAttributes={htmlAttributes} lang={documentLang}>
+      {/* 后台页面不定时读取公告 */}
+      <SiteBannersLoader poll={!adminPage} />
       <Outlet />
       {/* 主题切换：桌面在页头最右，手机在页脚；没有站点页头页脚的页面放在末尾 */}
       {!inlineControlsRoute && !adminPage && (

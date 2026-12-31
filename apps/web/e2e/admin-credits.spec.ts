@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
+import templateConfig from '../../../template.config.ts'
 import {
   adminMessage,
   fixtureDb,
@@ -11,6 +12,7 @@ import {
 import { stubTurnstile } from './turnstile.ts'
 
 test('管理员通过统一导航补发、收回指定批次，账务页保留空间筛选', async ({ page }) => {
+  test.skip(!templateConfig.credits.enabled, '关闭积分的项目没有积分管理页')
   const sql = fixtureDb()
   const email = `admin-credits-${randomUUID()}@example.com`
   try {
@@ -61,6 +63,8 @@ test('管理员通过统一导航补发、收回指定批次，账务页保留�
     const [audit] =
       await sql`select count(*)::int as count from audit_log where workspace_id=${workspace.id} and action='credits.adjust'`
     expect(audit?.count).toBe(2)
+    // 关闭计费的项目没有账务列表
+    if (!templateConfig.billing.enabled) return
     for (const [path, heading] of [
       ['/admin/billing/subscriptions', 'Subscriptions'],
       ['/admin/billing/purchases', 'One-time purchases'],

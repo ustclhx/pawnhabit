@@ -45,6 +45,7 @@ const preview = vi.hoisted(
       { name: 'Pro', price: { month: 1900, year: 19_000 }, items: ['Two'], highlighted: true },
       { name: 'Studio', price: { year: 12_000 }, items: ['Three'] },
       { name: 'Lifetime', price: { once: 24_950 }, items: ['Four'] },
+      { name: 'Solo', price: { month: 700 }, items: ['Five'] },
     ],
   }),
 )
@@ -125,9 +126,12 @@ describe('只读的预告价格', () => {
     expect(inspectPricingHtml(html, locale, true)).toEqual({})
     const area = document.querySelector('[data-pricing-state]')
     expect(area?.getAttribute('data-pricing-amounts')).toBe(
-      'USD 0.00,USD 19.00,USD 190.00,USD 120.00,USD 249.50',
+      'USD 0.00,USD 19.00,USD 190.00,USD 120.00,USD 249.50,USD 7.00',
     )
     expect(area?.textContent).toContain(m.pricing_preview_notice_title())
+    // 预告页与收费定价页的「只有月付」说明分开：收费页要靠那一句告诉选了年付的访客
+    expect(area?.textContent).toContain(m.pricing_preview_note_monthly())
+    expect(area?.textContent).not.toContain(m.pricing_page_note_monthly_only())
     expect(load).not.toHaveBeenCalled()
     expect(pricingLinks()).toBeGreaterThanOrEqual(3)
     expect(listed()).toBeGreaterThan(0)
