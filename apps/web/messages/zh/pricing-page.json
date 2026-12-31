@@ -72,8 +72,9 @@
   "pricing_page_feature_api": "公共 API",
   "pricing_page_feature_priority": "优先处理队列",
   "pricing_preview_title": "暂定价格",
-  "pricing_preview_subtitle": "PawnHabit 目前全部免费，不用注册。会员还在计划中，尚未开售，所以这一页没有付款按钮。",
+  "pricing_preview_subtitle": "PawnHabit 目前免费，不用注册。",
   "pricing_preview_notice_title": "尚未开放购买",
-  "pricing_preview_notice_desc": "以下是我们计划采用的价格，开放购买前可能调整。",
-  "pricing_preview_note_once": "一次性付款"
+  "pricing_preview_notice_desc": "目前没有每日限额。下面的价格和免费版限额都还是计划，付费套餐开放前可能调整。",
+  "pricing_preview_note_once": "一次性付款",
+  "pricing_preview_note_monthly": "按月计费"
 }
