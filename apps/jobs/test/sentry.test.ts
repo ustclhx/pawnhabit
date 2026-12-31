@@ -464,7 +464,8 @@ it.each([
 ])('请求出错时 SDK 发出的整个信封都不含地址与来源里的令牌：%s', async (path) => {
   const send = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 200 }))
   const ctx = createExecutionContext()
-  const error = new Error('fixture request failure')
+  // SDK 在同一隔离环境里复用客户端，会合并连续的相同错误；每条用例的错误文本须不同
+  const error = new Error(`fixture request failure ${crypto.randomUUID()}`)
   const handler = withSentry(sentryOptions, {
     fetch() {
       throw error

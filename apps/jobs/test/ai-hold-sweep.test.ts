@@ -16,11 +16,16 @@ import { BILLING_RETRY_CRON } from '../src/billing.ts'
 import worker from '../src/index.ts'
 
 // 用例验证文字对话（ai_message）预扣的回收：处理器只在开启文字对话时注册（src/index.ts），
-// 生成的项目可能关掉它，这里固定按开启验证处理器本身
+// 定时任务只在开启计费或积分时回收预扣（src/handlers.ts）。生成的项目可能关掉它们，这里固定按开启验证处理器本身
 vi.mock('../../../template.config.ts', async (importOriginal) => {
   const { default: config } = await importOriginal<typeof import('../../../template.config.ts')>()
   return {
-    default: { ...config, ai: { ...config.ai, text: { ...config.ai.text, enabled: true } } },
+    default: {
+      ...config,
+      billing: { ...config.billing, enabled: true },
+      credits: { ...config.credits, enabled: true },
+      ai: { ...config.ai, text: { ...config.ai.text, enabled: true } },
+    },
   }
 })
 
