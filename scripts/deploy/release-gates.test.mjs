@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { siteIndexable } from '../lib/site-indexable.mjs'
 import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import { submitIndexNow } from '../production/submit-indexnow.mjs'
 import { checkSiteIsolation, expectedFromWrangler } from './check-site-isolation.mjs'
@@ -143,8 +144,8 @@ function siteFixture(overrides = {}) {
     ...overrides,
   }
   return async (url) => {
-    const [status, body] = routes[new URL(url).pathname] ?? [404, 'missing']
-    return new Response(body, { status })
+    const [status, body, headers] = routes[new URL(url).pathname] ?? [404, 'missing']
+    return new Response(body, { status, ...(headers && { headers }) })
   }
 }
 
@@ -170,6 +171,42 @@ test('site isolation passes when every public URL stays on the current environme
     ),
     [],
   )
+})
+
+test('site isolation requires the indexing marks to match the switch in both states', async () => {
+  const header = { 'x-robots-tag': 'noindex, nofollow' }
+  const meta = '<meta name="robots" content="noindex, nofollow"/>'
+  const closed = { '/': [200, page(goodHead + meta), header] }
+  assert.deepEqual(await isolationProblems(closed, { indexable: false }), [])
+  assert.deepEqual(await isolationProblems({}, { indexable: true }), [])
+  // 没有开关的旧版本不核对
+  assert.deepEqual(await isolationProblems(closed), [])
+  const both = [/X-Robots-Tag header/, /robots meta/]
+  for (const [overrides, indexable, expected] of [
+    [{}, false, both],
+    [closed, true, both],
+    [{ '/': [200, page(goodHead), header] }, false, [/robots meta is missing/]],
+    [{ '/': [200, page(goodHead + meta)] }, false, [/X-Robots-Tag header is missing/]],
+  ]) {
+    const problems = await isolationProblems(overrides, { indexable })
+    assert.equal(problems.length, expected.length)
+    for (const [index, pattern] of expected.entries()) assert.match(problems[index], pattern)
+  }
+})
+
+test('the indexing switch is read from the checked revision', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'site-indexable-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  assert.equal(siteIndexable(root), undefined)
+  const file = join(root, 'apps/web/src/features/seo/indexing.project.ts')
+  await mkdir(join(file, '..'), { recursive: true })
+  for (const value of [true, false]) {
+    await writeFile(file, `/** \`false\` */\nexport const SITE_INDEXABLE: boolean = ${value}\n`)
+    assert.equal(siteIndexable(root), value)
+  }
+  await writeFile(file, 'export const SITE_INDEXABLE = isLaunched()\n')
+  assert.throws(() => siteIndexable(root), /SITE_INDEXABLE/)
+  assert.equal(typeof siteIndexable(), 'boolean')
 })
 
 test('site isolation rejects the staging cross-talk signals', async () => {

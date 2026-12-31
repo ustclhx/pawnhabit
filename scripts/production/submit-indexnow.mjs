@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { INDEXNOW_KEY_RULE, indexNowKey } from '../../packages/config/src/indexnow.ts'
 import { lastmodChanged, validLastmod } from '../../packages/shared/src/lastmod.ts'
 import { isMain } from '../lib/is-main.mjs'
+import { siteIndexable } from '../lib/site-indexable.mjs'
 import { LEGACY, NAMED } from './html-entities.mjs'
 
 /**
@@ -522,6 +523,8 @@ export async function submitChanged({
   }
 }
 
+const CLOSED = 'indexnow: SITE_INDEXABLE is false, the site is not indexable, skipped'
+
 /**
  * 用法：
  *   submit-indexnow.mjs snapshot <快照文件> <站点地址>...   部署前
@@ -530,7 +533,10 @@ export async function submitChanged({
  */
 async function main([command, ...args]) {
   const key = indexNowKey(process.env)
-  if (command === 'full') return submitIndexNow({ baseUrl: args[0], key })
+  if (command === 'full') {
+    if (siteIndexable() === false) return console.error(CLOSED)
+    return submitIndexNow({ baseUrl: args[0], key })
+  }
   const [file, ...baseUrls] = args
   if (command === 'snapshot') {
     if (!key) return console.error(`indexnow: ${NO_KEY}, snapshot skipped`)
@@ -538,6 +544,8 @@ async function main([command, ...args]) {
     return
   }
   if (command === 'changed') {
+    // 看要发布的工作区，不看运行脚本的那份检出；还没有开关的旧提交照旧逐页判断
+    if (siteIndexable(process.cwd()) === false) return console.error(CLOSED)
     let snapshot = {}
     try {
       snapshot = JSON.parse(readFileSync(file, 'utf8'))

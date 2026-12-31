@@ -1,5 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import { MarketingShell } from '../marketing/marketing-shell.tsx'
+import { HABITS_TITLE, HOME_INTRO, HOW_IT_WORKS, HOW_IT_WORKS_TITLE } from './copy.ts'
 import { Example, HomeSection } from './example.tsx'
 import { HabitList } from './habit-list.tsx'
 import { GameImport, SampleGames } from './import/game-import.tsx'
@@ -14,10 +15,7 @@ export function HomePage() {
         <section className="grid items-start gap-8 lg:grid-cols-2 lg:gap-12">
           <div className="grid gap-4">
             <h1 className="font-bold text-hero tracking-tight">Free Chess Analyzer</h1>
-            <p className="text-title">
-              Analyze finished Chess.com and Lichess games in your browser with Stockfish 19 and get
-              plain-English mistake cards for players rated 800–1600, free and with no signup.
-            </p>
+            <p className="text-title">{HOME_INTRO}</p>
           </div>
           <GameImport
             onRequest={(request) => {
@@ -29,19 +27,14 @@ export function HomePage() {
           </GameImport>
         </section>
         <Example />
-        <HomeSection title="Six questions before you move">
+        <HomeSection title={HABITS_TITLE}>
           <HabitList />
         </HomeSection>
-        <HomeSection title="How the analysis works">
+        <HomeSection title={HOW_IT_WORKS_TITLE}>
           <ul className="grid max-w-3xl list-disc gap-2 pl-6 text-body">
-            <li>
-              Stockfish 19 runs inside your browser, so your game is not uploaded for analysis.
-            </li>
-            <li>Each move is checked against the rules of chess before it is shown.</li>
-            <li>
-              Analysis is for finished games only. Using an engine during a game breaks the rules of
-              Chess.com and Lichess.
-            </li>
+            {HOW_IT_WORKS.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
           </ul>
         </HomeSection>
         <HomeSection title="Planned pricing">

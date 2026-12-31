@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
+import { SITE_INDEXABLE } from '../src/features/seo/indexing.project.ts'
 import { fitsWithBrand } from '../src/features/seo/page-title.ts'
 import { defaultLocale, enabledLocales, urlPrefix } from './locales.ts'
 
@@ -51,7 +52,9 @@ for (const locale of locales) {
         /^https?:\/\//,
       )
       await expect(page.locator('link[rel="alternate"][hreflang="x-default"]')).toHaveCount(1)
-      await expect(page.locator('meta[name="robots"][content*="noindex"]')).toHaveCount(0)
+      await expect(page.locator('meta[name="robots"][content*="noindex"]')).toHaveCount(
+        SITE_INDEXABLE ? 0 : 1,
+      )
     }
     // 客户端导航也必须更换 canonical 与标题。
     await page.goto(urlPrefix(locale) || '/')

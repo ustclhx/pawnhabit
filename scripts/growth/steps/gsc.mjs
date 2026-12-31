@@ -4,7 +4,7 @@ import {
   getAccessToken,
   readGoogleCredentials,
 } from '../google-oauth.mjs'
-import { STATUS, worstStatus } from '../lib/steps.mjs'
+import { notIndexable, STATUS, worstStatus } from '../lib/steps.mjs'
 import { addVerificationRecord, dnsUnavailable, inactiveZone } from './cloudflare-dns.mjs'
 
 /**
@@ -245,6 +245,8 @@ export const gscStep = {
   scope: 'production',
   uses: ['cloudflare-dns'],
   async run(ctx) {
+    const closed = notIndexable(ctx)
+    if (closed) return closed
     const hosts = ctx.targets.environments.production?.hosts ?? []
     if (hosts.length === 0)
       return {

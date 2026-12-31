@@ -10,6 +10,7 @@ export const PUBLIC_READ_FUNCTIONS: Readonly<Record<string, readonly string[]>> 
     'getBlogIndex',
     'getBlogPost',
     'getLegalPage',
+    'getChangelog',
     'getDocsPage',
     'getGuideIndex',
     'getGuide',

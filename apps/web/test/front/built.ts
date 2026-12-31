@@ -12,6 +12,7 @@ import templateConfig from '../../../../template.config.ts'
 import { prerenderedAuthPages } from '../../src/features/marketing/prerender.ts'
 import { PROJECT_PRICING_KIND } from '../../src/features/marketing/pricing-kind.project.ts'
 import { publicPricing } from '../../src/features/marketing/public-pricing.ts'
+import { SITE_INDEXABLE } from '../../src/features/seo/indexing.project.ts'
 import { PROJECT_PRIVATE_PATHS } from '../../src/features/seo/private-paths.project.ts'
 import { REPLY } from './model.ts'
 import { modelKey, seedChat, seedPricing } from './seed.ts'
@@ -36,6 +37,8 @@ const db = createDb({ connectionString: context.database })
 // 另开连接：drizzle 包装过的客户端不能再用 sql.json
 const sql = postgres(context.database)
 const full = REPLY.join('')
+/** 公开地址的 X-Robots-Tag：随整站收录开关 */
+const publicRobots = SITE_INDEXABLE ? null : 'noindex, nofollow'
 
 const visit = (path: string, init?: RequestInit) =>
   fetch(new URL(path, context.url), { redirect: 'manual', ...init })
@@ -117,7 +120,7 @@ describe('静态内容', () => {
     expect([page.status, page.headers.get('location')]).toEqual([307, '/?a=1'])
   })
 
-  it('登录页的别名与大小写不同的语言前缀：首跳就带 noindex，公开页的跳转不带', async () => {
+  it('登录页的别名与大小写不同的语言前缀：首跳就带 noindex，公开页的跳转随整站收录开关', async () => {
     const { enabled, locales, defaultLocale } = templateConfig.i18n
     const other = enabled ? locales.find((locale) => locale !== defaultLocale) : undefined
     const upper = other?.toUpperCase()
@@ -131,7 +134,7 @@ describe('静态内容', () => {
       const noindex = 'noindex, nofollow'
       if (authPages.includes('/login'))
         expect(await first('/login.html', method)).toEqual([307, '/login', noindex])
-      expect(await first('/index.html', method)).toEqual([307, '/', null])
+      expect(await first('/index.html', method)).toEqual([307, '/', publicRobots])
       if (!other || !upper) continue
       const prefix = `/${other.toLowerCase()}`
       if (authPages.includes(`${prefix}/login`))
@@ -149,7 +152,7 @@ describe('静态内容', () => {
       expect(await first(`/${upper}/legal/terms`, method)).toEqual([
         301,
         `${prefix}/legal/terms`,
-        null,
+        publicRobots,
       ])
     }
   })
@@ -349,7 +352,7 @@ describe.skipIf(authPages.length === 0)('预渲染的登录、注册、忘记密
       for (const name of compared)
         expect(plain.headers.get(name), name).toBe(home.headers.get(name))
       expect(plain.headers.get('x-robots-tag')).toBe('noindex, nofollow')
-      expect(home.headers.get('x-robots-tag')).toBeNull()
+      expect(home.headers.get('x-robots-tag')).toBe(publicRobots)
       const policy = plain.headers.get('content-security-policy-report-only') ?? ''
       expect(policy).toContain("'sha256-")
       expect(policy).toContain('https://challenges.cloudflare.com')
@@ -699,25 +702,32 @@ describe('横幅脚本取不到（features/app-shell/site-banners-loader.tsx，�
     // 含没有处理的 Promise 报错
     page.on('pageerror', (error) => problems.push(error.message))
   })
-  afterEach(() => page.close())
+  // 先放开还拦着没答复的请求，再关页面
+  afterEach(async () => {
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await page.close()
+  })
 
   const banner = () => page.locator('aside[role="status"]')
   const heading = () => page.getByRole('heading', { level: 1 })
   const hydrated = () => page.locator('html[data-hydrated]').waitFor({ state: 'attached' })
-  /** 第一份文档里的横幅脚本按 respond 处理，之后的文档照常；返回第一次请求它的时刻 */
-  const intercept = (respond: (route: Route) => Promise<void>) =>
-    new Promise<void>((requested) => {
-      void page.route(/\/assets\/site-banners-[^/]+\.js$/, async (route) => {
-        if (documents > 1) return route.continue()
-        requested()
-        await respond(route)
-      })
+  /** 拦截装好后再打开首页：第一份文档里的横幅脚本按 respond 处理，之后的文档照常。返回时第一次请求已经发出 */
+  const openIntercepted = async (respond: (route: Route) => Promise<void>) => {
+    let requested = () => {}
+    const first = new Promise<void>((resolve) => {
+      requested = resolve
     })
+    await page.route(/\/assets\/site-banners-[^/]+\.js$/, async (route) => {
+      if (documents > 1) return route.continue()
+      requested()
+      await respond(route)
+    })
+    await page.goto(context.url)
+    await first
+  }
 
   it('首次 404、随后恢复：页面自动刷新一次，刷新后横幅出现', async () => {
-    const requested = intercept((route) => route.fulfill(missing))
-    await page.goto(context.url)
-    await requested
+    await openIntercepted((route) => route.fulfill(missing))
     await banner().filter({ hasText: announcement }).waitFor()
     expect(documents).toBe(2)
     expect(problems).toEqual([])
@@ -728,13 +738,11 @@ describe('横幅脚本取不到（features/app-shell/site-banners-loader.tsx，�
     const filled = new Promise<void>((resolve) => {
       release = resolve
     })
-    const requested = intercept(async (route) => {
+    await openIntercepted(async (route) => {
       await filled
       await route.fulfill(missing)
     })
-    await page.goto(context.url)
     await hydrated()
-    await requested
     const field = page.locator('form textarea').first()
     await field.fill('1. e4 e5')
     const failed = page.waitForResponse((response) => response.url().includes('/site-banners-'))
@@ -749,11 +757,9 @@ describe('横幅脚本取不到（features/app-shell/site-banners-loader.tsx，�
     expect(problems).toEqual([])
   })
 
-  it('横幅还在下载时另一分块取不到：照常刷新，刷新后两者都正常', async () => {
-    const requested = intercept(() => new Promise(() => {}))
-    await page.goto(context.url)
+  it('横幅还在下载时另一分块取不到：照常刷新，刷新后停在要去的页面，两者都正常', async () => {
+    await openIntercepted(() => new Promise(() => {}))
     await hydrated()
-    await requested
     // 此后第一份文档新请求的脚本都取不到：站内跳转要用的路由分块
     const failed: string[] = []
     await page.route(/\/assets\/(?!site-banners-)[^/]+\.js$/, async (route) => {
@@ -765,9 +771,50 @@ describe('横幅脚本取不到（features/app-shell/site-banners-loader.tsx，�
     await banner().filter({ hasText: announcement }).waitFor()
     expect(failed.length).toBeGreaterThan(0)
     expect(documents).toBe(2)
+    expect(new URL(page.url()).pathname).toBe('/legal/privacy')
+    // 规范地址由这一页的路由写出，说明内容也是它的
+    const canonical = await page.locator('link[rel="canonical"]').getAttribute('href')
+    expect(new URL(canonical ?? '').pathname).toBe('/legal/privacy')
     expect(await heading().isVisible()).toBe(true)
     expect(problems).toEqual([])
   })
+})
+
+describe('法律页的短地址', () => {
+  it.each(['privacy', 'terms', 'refund'])(
+    '/%s 直接显示 /legal/ 下的同一页，脚本接管后内容还在，没有报错',
+    async (name) => {
+      const read = async (path: string) => {
+        const response = await visit(path)
+        expect(response.status, path).toBe(200)
+        const html = await response.text()
+        return {
+          article: /<article.*<\/article>/s.exec(html)?.[0],
+          canonical: /<link rel="canonical" href="([^"]+)"/.exec(html)?.[1],
+        }
+      }
+      const original = await read(`/legal/${name}`)
+      expect(original.article?.length).toBeGreaterThan(1_000)
+      expect(new URL(original.canonical ?? '').pathname).toBe(`/legal/${name}`)
+      expect(await read(`/${name}?utm_source=a`)).toEqual(original)
+
+      const browser = await chromium.launch()
+      try {
+        const page = await browser.newPage()
+        const problems: string[] = []
+        page.on('pageerror', (error) => problems.push(error.message))
+        page.on('console', (entry) => entry.type() === 'error' && problems.push(entry.text()))
+        await page.goto(new URL(`/${name}`, context.url).href, { waitUntil: 'networkidle' })
+        await page.locator('html[data-hydrated]').waitFor({ state: 'attached' })
+        expect(new URL(page.url()).pathname).toBe(`/${name}`)
+        expect(await page.locator('article h1').isVisible()).toBe(true)
+        expect((await page.locator('article').innerText()).length).toBeGreaterThan(500)
+        expect(problems).toEqual([])
+      } finally {
+        await browser.close()
+      }
+    },
+  )
 })
 
 describe('主 Worker 故障', () => {

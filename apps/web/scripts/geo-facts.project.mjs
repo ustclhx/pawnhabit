@@ -1,3 +1,7 @@
+const PRIVACY = ['PawnHabit', 'support@pawnhabit.com', 'not uploaded']
+const TERMS = ['PawnHabit', 'support@pawnhabit.com', 'free']
+const REFUND = ['PawnHabit', 'support@pawnhabit.com', 'does not sell anything']
+
 /**
  * 上线检查（check-geo.mjs）要在页面源码里找到的文字：产品定位、关键数字、对比表里的要点、每个套餐的价格。
  * 键是页面路径（非默认语言带前缀），值是必须原样出现的文字，空格多少与大小写不计，例如：
@@ -19,6 +23,7 @@ export const PROJECT_GEO_FACTS = {
     'Free Chess Analyzer',
     'plain-English mistake cards for players rated 800–1600',
     'Stockfish 19 runs inside your browser',
+    '$0',
     '$6.99',
     '$49',
     'Not affiliated with or endorsed by Chess.com, Lichess, FIDE, or Stockfish',
@@ -28,6 +33,7 @@ export const PROJECT_GEO_FACTS = {
   '/blunder-puzzles': ['Practice Puzzles'],
   '/pricing': [
     'Free',
+    '$0',
     'Monthly',
     '$6.99',
     'Annual',
@@ -36,7 +42,11 @@ export const PROJECT_GEO_FACTS = {
     'There is no daily limit today.',
   ],
   '/licenses': ['Stockfish 19', 'GNU General Public License', 'public domain'],
-  '/legal/privacy': ['PawnHabit', 'support@pawnhabit.com', 'not uploaded'],
-  '/legal/terms': ['PawnHabit', 'support@pawnhabit.com', 'free'],
-  '/legal/refund': ['PawnHabit', 'support@pawnhabit.com', 'does not sell anything'],
+  '/changelog': ['First release', 'Game analysis', '30-game report', 'Import by username'],
+  '/legal/privacy': PRIVACY,
+  '/privacy': PRIVACY,
+  '/legal/terms': TERMS,
+  '/terms': TERMS,
+  '/legal/refund': REFUND,
+  '/refund': REFUND,
 }

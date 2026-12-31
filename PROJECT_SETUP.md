@@ -62,7 +62,7 @@
 
 部署资源与令牌权限见 docs/create-project.md 的 Cloudflare 部署章节。
 本项目没有预发环境：上线前在本地演示里检查（docs/runbooks/launch-gate.md §0），首次正式发布在仓库变量 RELEASE_PHASE 为测试阶段时进行，按「正式环境首次上线核对」逐条核对后再切上线阶段。
-上线前定好生产主域：核对 apps/web/wrangler.jsonc 生产段 vars.APP_URL 是 https://<生产主域>（生成时按 --domain 写入，主域不同就改）；把 apps/web/wrangler.front.jsonc 生产段 routes 的 configure-production-domain.invalid 改为生产主域并保留 custom_domain: true（裸域、www 或其他自有域名可以各加一条；apps/web/wrangler.jsonc 不写 routes）；把 .github/workflows/deploy-production.yml 的 PRODUCTION_URL 改为同一个 https://<生产主域>。两处地址都逐字写成 https://<小写主机名>，不带末尾斜杠、端口、路径、问号、井号或末尾点。生产发布第一步会检查，不合格会在迁移前失败并给出应写成的样子。
+上线前定好生产主域：核对 apps/web/wrangler.jsonc 生产段 vars.APP_URL 是 https://<生产主域>（生成时按 --domain 写入，主域不同就改）；apps/web/wrangler.front.jsonc 生产段 routes 已写主域与 www 两个域名（www 由前置 301 到主域），换域名时一起改并保留 custom_domain: true（apps/web/wrangler.jsonc 不写 routes）；把 .github/workflows/deploy-production.yml 的 PRODUCTION_URL 改为同一个 https://<生产主域>。两处地址都逐字写成 https://<小写主机名>，不带末尾斜杠、端口、路径、问号、井号或末尾点。生产发布第一步会检查，不合格会在迁移前失败并给出应写成的样子。
 SENTRY_DSN 分别写入 web 与 jobs secrets，并写入 GitHub production environment（发布门禁检查）；SENTRY_ENVIRONMENT 设为 production 或临时验收专用 smoke。
 APP_VERSION 使用同一个完整提交 SHA，CI 已负责注入。生产 live 阶段仍按发布门禁要求配齐。首发在 testing 阶段时：上传用的 SENTRY_AUTH_TOKEN、SENTRY_ORG、SENTRY_PROJECT 三项都不配会告警并跳过源码映射上传，配齐后在 testing 阶段重发一次 Sentry 才显示源码堆栈；三项只配一部分时上传步骤报错、发布失败；三项齐全只缺 GitHub 的 SENTRY_DSN 时照常上传，前置检查告警，切 live 前补上即可；手动部署按 docs/runbooks/sentry.md 操作。
 复制 apps/web/.dev.vars.example 为 apps/web/.dev.vars 后填写，本地密钥不提交；线上 secrets 需分别写入 Worker。

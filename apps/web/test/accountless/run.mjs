@@ -2,6 +2,7 @@
 // 先 `pnpm build`，再 `pnpm --filter @pawnhabit/web test:accountless`。没有数据库、KV、队列、R2 和任何密钥，不连外部服务。
 import assert from 'node:assert/strict'
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import templateConfig from '../../../../template.config.ts'
@@ -13,6 +14,7 @@ import {
   startLocalSite,
   startWorker,
 } from '../../scripts/local-site.ts'
+import { SITE_INDEXABLE } from '../../src/features/seo/indexing.project.ts'
 import { CLOSED_ROUTES } from '../../src/server/accountless-routes.project.ts'
 
 if (templateConfig.auth.enabled) {
@@ -71,6 +73,10 @@ const site = await startLocalSite({
 const problems = []
 const request = async (path, init = {}) => {
   const response = await fetch(site.url + path, { redirect: 'manual', ...init })
+  // 整站不收录时，页面、跳转、404、接口与文本文件都带同一个标记，各一个
+  const robots = response.headers.get('x-robots-tag')
+  if (!SITE_INDEXABLE && robots !== 'noindex, nofollow')
+    problems.push(`${path} 的 X-Robots-Tag 是 ${robots}，整站不收录时应为 noindex, nofollow`)
   return { status: response.status, headers: response.headers, body: await response.text() }
 }
 const expectStatus = async (path, expected, init) => {
@@ -95,6 +101,7 @@ const open = new Set([
   '/blunder-puzzles',
   '/pricing',
   '/licenses',
+  '/changelog',
   ...listed,
 ])
 for (const path of open) {
@@ -102,8 +109,119 @@ for (const path of open) {
   if (/href="\/(?:login|register|app|account|admin)\b/.test(body))
     problems.push(`${path} 里有指向登录或应用区的链接`)
 }
-for (const path of ['/robots.txt', '/llms.txt', '/indexnow.txt']) await expectStatus(path, 200)
-assert.equal((await expectStatus(`/${KEY}.txt`, 200)).body.trim(), KEY, 'IndexNow 密钥文件')
+for (const path of ['/robots.txt', '/llms.txt', '/llms-full.txt', '/indexnow.txt'])
+  await expectStatus(path, 200)
+// 全文索引：站点地图里的每一页各一节，带自己的地址和正文
+const full = await expectStatus('/llms-full.txt', 200)
+assert.equal(full.headers.get('content-type'), 'text/plain; charset=utf-8')
+const chapters = new Map(
+  full.body
+    .split(/^## (?=.*\n\nURL: )/m)
+    .slice(1)
+    .map((chapter) => {
+      const [, url = '', , ...body] = chapter.trim().split('\n\n')
+      return [new URL(url.replace('URL: ', '')).pathname, body.join('')]
+    }),
+)
+assert.deepEqual([...chapters.keys()].sort(), [...listed].sort())
+for (const [path, body] of chapters)
+  assert.ok(body.length > 50, `/llms-full.txt 里 ${path} 没有正文`)
+assert.doesNotMatch(full.body, /\{\{|\bpending\b/)
+// 法律页的短地址：不跳转，内容与规范地址都是 /legal/ 下那一页的；没有的语言前缀照旧 404
+const article = (html) => /<article.*<\/article>/s.exec(html)?.[0]
+/** 规范地址、分享地址与分享图；标签里的 nonce 每次不同，只取地址 */
+const addressTags = (html) =>
+  [
+    /<link rel="canonical" href="([^"]+)"/,
+    /<meta property="og:url" content="([^"]+)"/,
+    /<meta property="og:image" content="([^"]+)"/,
+  ].map((tag) => tag.exec(html)?.[1])
+const index = await request('/llms.txt')
+for (const name of ['privacy', 'terms', 'refund']) {
+  const legal = (await expectStatus(`/legal/${name}`, 200, HTML)).body
+  assert.ok(article(legal)?.length > 1000, `/legal/${name} 没有正文`)
+  assert.deepEqual(
+    addressTags(legal).map((url) => new URL(url).pathname),
+    [`/legal/${name}`, `/legal/${name}`, `/og/en/legal/${name}.png`],
+  )
+  for (const query of ['', '?utm_source=a']) {
+    const { body } = await expectStatus(`/${name}${query}`, 200, HTML)
+    assert.equal(article(body), article(legal), `/${name}${query} 的正文与 /legal/${name} 不同`)
+    assert.deepEqual(addressTags(body), addressTags(legal), `/${name}${query} 的规范地址或分享地址`)
+  }
+  // 尾斜杠与大小写：和 /legal/ 下的地址同样处理。路由名不分大小写，/legal/ 后面的内容名区分
+  for (const [short, original] of [
+    [`/${name}/`, `/legal/${name}/`],
+    [`/${name.toUpperCase()}`, `/LEGAL/${name}`],
+  ]) {
+    const [actual, expected] = await Promise.all(
+      [short, original].map(async (path) => {
+        const { status, headers, body } = await request(path, HTML)
+        const target = headers.get('location')?.replace('/legal/', '/')
+        return { status, target, article: article(body) }
+      }),
+    )
+    assert.deepEqual(actual, expected, short)
+  }
+  await expectStatus(`/zh/${name}`, 404)
+  for (const [file, text] of [
+    ['站点地图', sitemap.body],
+    ['/llms.txt', index.body],
+    ['/llms-full.txt', full.body],
+  ])
+    assert.ok(!new RegExp(`//[^/\\s]+/${name}\\b`).test(text), `${file} 不该有 /${name}`)
+}
+// 静态目录由平台直接返回，标记写在 public/_headers：分享图一直不收录，其余随整站开关
+const asset = /\/assets\/[\w.-]+\.js/.exec((await request('/', HTML)).body)?.[0]
+const staticRobots = SITE_INDEXABLE ? null : 'noindex, nofollow'
+for (const [path, expected] of [
+  [asset, staticRobots],
+  ['/licenses/third-party-notices.txt', staticRobots],
+  ['/og/en/changelog.png', 'noindex'],
+]) {
+  const response = await fetch(site.url + path)
+  await response.body?.cancel()
+  assert.deepEqual([response.status, response.headers.get('x-robots-tag')], [200, expected], path)
+}
+
+// www：页面 301 到主域；静态文件与缺失的静态文件直接返回，但一律只带一份不收录标记，不随整站开关。
+// 页面按构建时的 APP_URL 认 www，静态层按 _headers 里写的正式主机名认；用正式配置构建（CLOUDFLARE_ENV=production）时是同一个
+const { APP_URL } = JSON.parse(readFileSync(join(web, 'dist/server/wrangler.json'), 'utf8')).vars
+const pageHost = `www.${new URL(APP_URL).hostname}`
+const staticHost = /^https:\/\/(www\.[^/]+)\/\*$/m.exec(
+  readFileSync(join(web, 'dist/client/_headers'), 'utf8'),
+)?.[1]
+assert.ok(staticHost, 'dist/client/_headers 里没有 www 的规则')
+const onHost = (host, path) =>
+  new Promise((resolve, reject) => {
+    httpRequest(site.url + path, { headers: { host } }, (response) => {
+      response.resume()
+      const { statusCode, rawHeaders, headers } = response
+      const robots = rawHeaders.filter((_, i) => /^x-robots-tag$/i.test(rawHeaders[i - 1] ?? ''))
+      resolve({ status: statusCode, robots, location: headers.location })
+    })
+      .on('error', reject)
+      .end()
+  })
+const engine = readdirSync(join(web, 'dist/client/engine'), { recursive: true })
+  .map(String)
+  .find((name) => name.endsWith('.wasm'))
+for (const path of ['/', '/privacy?a=1', '/not-a-page', '/sitemap.xml']) {
+  const { status, location } = await onHost(pageHost, path)
+  assert.deepEqual([status, location], [301, new URL(path, APP_URL).href], `www ${path}`)
+}
+for (const [host, path, expected] of [
+  [staticHost, asset, 200],
+  [staticHost, '/og/en/changelog.png', 200],
+  [staticHost, `/engine/${engine}`, 200],
+  [pageHost, '/licenses/third-party-notices.txt', 200],
+  [pageHost, '/assets/missing.js', 404],
+  [pageHost, '/licenses/missing.txt', 404],
+]) {
+  const { status, robots } = await onHost(host, path)
+  assert.equal(status, expected, `www ${path}`)
+  assert.match(robots.join(' | '), /^noindex(?:, nofollow)?$/, `www ${path} 的不收录标记`)
+}
 
 const health = await expectStatus('/api/health', 200)
 const status = JSON.parse(health.body)

@@ -48,6 +48,15 @@ describe('预渲染范围（tasks.md 3.1、3.3）', () => {
     expect(prerenderEntryPages(locales, 'en', withoutMarketing, rules)).toEqual([])
   })
 
+  it('站内没有链接指向的法律页短地址列为入口', () => {
+    const { i18n } = templateConfig
+    const entries = prerenderEntryPages(i18n.locales, i18n.defaultLocale, templateConfig)
+    for (const path of ['/privacy', '/terms', '/refund']) {
+      expect(entries).toContainEqual({ path })
+      expect(isPrerenderedPath(path, i18n.locales, templateConfig), path).toBe(true)
+    }
+  })
+
   it('定价页各语言都由服务端直出，不预渲染：静态页里没有价格，不执行脚本的爬虫看不到', () => {
     const { i18n } = templateConfig
     const pages = i18n.locales.flatMap((locale) => ['/pricing', `/${locale.toLowerCase()}/pricing`])

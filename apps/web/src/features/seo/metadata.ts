@@ -3,6 +3,7 @@ import { templateConfig } from '../../server/template-config.ts'
 import { localePath, pageXDefaultLocale } from '../i18n/locale-url.ts'
 import { PRICING_MODE } from '../marketing/pricing-mode.ts'
 import { homePageCopy } from './home-copy.ts'
+import { SITE_INDEXABLE } from './indexing.project.ts'
 import { withBrand } from './page-title.ts'
 import { isUnderPath, PRIVATE_PATHS } from './private-paths.ts'
 
@@ -188,9 +189,11 @@ export function staticPage(path: string, locale: string): SeoPage {
   }
 }
 
-/** `path` 不带语言前缀 */
-export function privateMeta(path: string) {
-  return isUnderPath(path, PRIVATE_PATHS) ? [{ name: 'robots', content: 'noindex, nofollow' }] : []
+/** 根布局的 robots 标签：私有路径总是有；整站不收录时每一页都有。`path` 不带语言前缀 */
+export function robotsMeta(path: string, siteIndexable = SITE_INDEXABLE) {
+  return siteIndexable && !isUnderPath(path, PRIVATE_PATHS)
+    ? []
+    : [{ name: 'robots', content: 'noindex, nofollow' }]
 }
 
 /** 写进 `<script type="application/ld+json">` 的内容 */

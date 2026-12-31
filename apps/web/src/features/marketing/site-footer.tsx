@@ -1,6 +1,7 @@
 import { cn } from '@pawnhabit/ui'
 import { Link } from '@tanstack/react-router'
 import { m } from '../../paraglide/messages.js'
+import { DISCLAIMER } from '../chess/copy.ts'
 import { SiteSettings } from '../theme/site-settings.tsx'
 import { PRICING_MODE } from './pricing-mode.ts'
 import { site } from './site.ts'
@@ -44,6 +45,9 @@ export function SiteFooter({ floatingEntry = false }: { floatingEntry?: boolean 
               {m.marketing_nav_pricing()}
             </Link>
           )}
+          <Link to="/changelog" className={footerLink}>
+            {m.marketing_footer_changelog()}
+          </Link>
         </FooterColumn>
         {(site.blog || site.docs || site.guides) && (
           <FooterColumn title={m.marketing_footer_resources()}>
@@ -83,7 +87,7 @@ export function SiteFooter({ floatingEntry = false }: { floatingEntry?: boolean 
         <SiteSettings className="border-t py-4" />
       </div>
       <p className="mx-auto max-w-6xl px-4 pb-4 text-caption text-muted-foreground md:px-8">
-        Independent tool. Not affiliated with or endorsed by Chess.com, Lichess, FIDE, or Stockfish.
+        {DISCLAIMER}
       </p>
       <p
         className={cn(

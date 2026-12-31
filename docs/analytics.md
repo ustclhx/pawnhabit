@@ -180,6 +180,8 @@ pvuv 同样由 `check-wrangler-envs` 校验映射格式和环境间 site ID 隔�
 ## 6. llms.txt、IndexNow 与答案页
 
 - `/llms.txt`：由公开页面清单生成，只列默认语言，门禁校验其中链接属于本站。关闭营销站时不存在。
+- `/llms-full.txt`：默认语言每个可收录页面的正文，纯文本。文字取自页面自己用的数据（`apps/web/src/features/seo/llms-full.server.ts`），新增公开页时在那里补正文来源，漏了 `llms-full.test.ts` 会失败。
+- 整站收录开关 `SITE_INDEXABLE` 只写在 `apps/web/src/features/seo/indexing.project.ts`。为 `false` 时经前置的每个响应带 `X-Robots-Tag: noindex, nofollow`，页面标签相同，静态目录在 `apps/web/public/_headers`（放开时构建自动去掉；其中 www 主机名的规则固定不收录，不随开关），`robots.txt` 照常允许抓取，`growth:provision` 的 gsc、bing、indexnow 步骤、手动全量提交与发版的增量提交都跳过。放开时改成 `true` 并发布，再按「全量提交」首推一次。`check-site-isolation.mjs` 与 `check:geo` 要求线上标记与开关一致。
 - IndexNow：`INDEXNOW_KEY` 配置在 web 运行环境（Cloudflare 用 `wrangler secret put`，selfhost 写 `.env`）和生产部署的 GitHub secret，两处相同（首尾空白会去掉）；不要写进仓库。密钥须为 8–128 位字母、数字或连字符，且不能是 `indexnow`、`llms-full`、`security` 这几个公开文件名（不分大小写），不合要求按未配置处理。站点在根目录的 `/<密钥>.txt` 公开它，这是协议强烈推荐的位置，提交时 `keyLocation` 指向这里；文件名与密钥逐字相同才返回，大小写或编码变体、别的文件名、未配置时都是 404。旧地址 `/indexnow.txt` 保留，返回同一密钥。应用请求日志和错误上报把这类地址记作 `/{key}.txt`，`/llms-full.txt` 这类公开的固定文件名照原样记（新增名字符合密钥格式的根目录 `.txt` 时，加进 `packages/config/src/indexnow.ts` 的 `RESERVED_NAMES`）；Cloudflare 平台自带的调用日志仍会记录原始地址，代码管不到。[协议文档](https://www.indexnow.org/documentation)（2026-12-23 核对）
 - 一个部署服务多个域名时，全部域名共用 `INDEXNOW_KEY`，每个域名都在自己的 `/<密钥>.txt` 返回它。不同域名可以共用一把密钥（[Yandex 说明](https://yandex.com/support/webmaster/en/indexnow/key)：“you can reuse the same key on two or more domains”）；同一域名下的各子域名，官方建议各用各的密钥（同页与 [FAQ](https://www.indexnow.org/faq)），模板目前不支持分开。协议正文只要求密钥文件放在被提交的主机上，没有写共用会被拒。以上 2026-12-23 核对。
 - 生产发布只给主站（`deploy-production.yml` 里的 `PRODUCTION_URL`）自动提交；同一部署的其他域名不会自动提交，新增和更新的网址靠搜索引擎自己抓取站点地图发现。这些域名上线当天可手动全量提交一次，见下方「全量提交」。
@@ -214,6 +216,19 @@ pvuv 默认关闭。在 web 的对应环境配置下列公开值，Cloudflare �
 从安排初始化起，`trackEvent` 转发的客户端自定义事件沿用同一队列，脚本就绪前最多保留 100 条。分包加载或传输闸安装失败时不插入 `f.js`，丢弃排队事件并停止转发。保留事件名不会转发，上报不发送用户标识。
 
 配置 pvuv 后，CSP 才在 `script-src` 放行 `https://www.pvuv.ai`，在 `connect-src` 放行 `https://in.pvuv.ai`。配置为空时页面和 CSP 沿用原输出。只建议配置 `PVUV_SITES` 映射：`PVUV_SITE` 兜底会让所有未登记的访问域名（预览地址、别名）都计入该 site。建站或查询 site ID 可用 `pnpm growth:provision --only pvuv`。 [接入步骤](runbooks/growth-provision.md#pvuv) · [pvuv 浏览器接入](https://api.pvuv.ai/docs/tracking.md)（2026-12-02 核对）
+
+### 服务端爬虫上报
+
+浏览器统计看不到不执行脚本的爬虫。前置 Worker 可以在返回响应之后，把爬虫对公开页的抓取报给 pvuv（`apps/web/src/features/analytics/crawler-hits.ts`，
+在 `front/project.ts` 的 `finalizeResponse` 调用）。只报构建时已知的真实公开页面（预渲染出的页面，加上 `accountless-routes.project.ts` 里由服务端输出的固定地址；关闭的功能、没发布的地址、接口与密钥文件都不报）的路径与最终状态码，不带查询参数；失败不重试、不记日志。
+
+现在没有开启。开启要在同一次发布里做完：
+
+1. 隐私政策各语言（`apps/web/content/legal/<语言>/privacy.mdx`）写明把爬虫的访问地址、时间、浏览器标识、IP 与所属网络发给 pvuv。
+2. 在 `apps/web/wrangler.jsonc` 对应环境的 `vars` 填 `PVUV_SITE` 或 `PVUV_SITES`。`features.analytics` 保持 `false` 时页面不会因此加载统计脚本。
+3. 在 pvuv 建只写的 “Crawler sync” 令牌，录入前置的密钥 `PVUV_INGEST_TOKEN`（`wrangler secret put PVUV_INGEST_TOKEN -c wrangler.front.jsonc --env production`）。它是可选的，不写进 `secrets.required`：没有它时不上报，也不影响发布。
+
+[pvuv 爬虫同步](https://api.pvuv.ai/docs/crawler-sync.md)（2026-12-31 核对）
 
 ## 9. 后台统计口径
 

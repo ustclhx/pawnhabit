@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
@@ -442,12 +442,40 @@ test('one validation entry rejects any malformed snapshot, including from a file
   const child = spawnSync(
     process.execPath,
     [fileURLToPath(new URL('./submit-indexnow.mjs', import.meta.url)), 'changed', file, SITE],
-    { env: { ...process.env, INDEXNOW_KEY: 'secret-key' }, encoding: 'utf8' },
+    { cwd: dir, env: { ...process.env, INDEXNOW_KEY: 'secret-key' }, encoding: 'utf8' },
   )
   assert.equal(child.status, 0)
   assert.match(
     child.stderr,
     /^warning: indexnow: own\.example result: submitted 0 URLs \(snapshot: pre-deploy snapshot is invalid \(urls is not an object\)\)\n$/,
+  )
+})
+
+test('changed: stops before reading anything when the released checkout is not indexable', () => {
+  const root = mkdtempSync(join(tmpdir(), 'indexnow-'))
+  const source = join(root, 'apps/web/src/features/seo/indexing.project.ts')
+  mkdirSync(dirname(source), { recursive: true })
+  const changed = () =>
+    spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL('./submit-indexnow.mjs', import.meta.url)),
+        'changed',
+        join(root, 'missing.json'),
+        SITE,
+      ],
+      { cwd: root, env: { ...process.env, INDEXNOW_KEY: 'secret-key' }, encoding: 'utf8' },
+    )
+  // 没有开关的旧提交与放开后：照旧往下走，这里停在没有快照
+  assert.match(changed().stderr, /no pre-deploy sitemap snapshot/)
+  writeFileSync(source, 'export const SITE_INDEXABLE: boolean = true\n')
+  assert.match(changed().stderr, /no pre-deploy sitemap snapshot/)
+  writeFileSync(source, 'export const SITE_INDEXABLE: boolean = false\n')
+  const closed = changed()
+  assert.equal(closed.status, 0)
+  assert.equal(
+    closed.stderr,
+    'indexnow: SITE_INDEXABLE is false, the site is not indexable, skipped\n',
   )
 })
 

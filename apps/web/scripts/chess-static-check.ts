@@ -33,6 +33,7 @@ const PATHS = [
   '/blunder-puzzles',
   '/pricing',
   '/licenses',
+  '/changelog',
   '/legal/privacy',
   '/legal/terms',
   '/legal/refund',
@@ -80,7 +81,9 @@ for (const path of PATHS) {
   // 法律页标题下先写更新日期，正文从第一段算
   const body = path.startsWith('/legal/') ? /<article.*?<h1.*?<\/h1>.*?<\/p>(.*)/s : /<\/h1>(.*)/s
   const lead = plain(/<p[^>]*>(.*?)<\/p>/s.exec(body.exec(html)?.[1] ?? '')?.[1] ?? '').trim()
-  check(path, 'H1 后紧跟说清用途的首段', lead.length >= 80, `${lead.split(' ').length} 词`)
+  // 更新日志标题下直接是第一条更新
+  if (path !== '/changelog')
+    check(path, 'H1 后紧跟说清用途的首段', lead.length >= 80, `${lead.split(' ').length} 词`)
   check(path, '没有自吹排名或禁用名称', !/\btop 10\b|#1\b|\bnumber one\b|game review/i.test(text))
   if (path === '/' || path === '/pricing') {
     // 首页是对照表，/pricing 是模板的预告卡片，内容来自同一份 plans.ts

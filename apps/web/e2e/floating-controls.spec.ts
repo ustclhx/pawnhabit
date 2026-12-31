@@ -151,6 +151,8 @@ test('390px：真实 App 导航抽屉盖住页面，inline 控件不泄漏到遮
   await menu.click()
   const drawer = page.getByRole('dialog', { name: 'Navigation' })
   await expect(drawer).toBeVisible()
+  // 抽屉从屏幕外滑入：滑动途中按钮的中心可能还在视口左侧之外，那个点永远命中不了，等停稳再取位置
+  await expect(drawer).toHaveCSS('transform', 'none')
   // 原根浮动主题控件的右下位置应由 SidebarSheet 的遮罩接收点击。
   await expectHit(page.locator('[data-sidebar="overlay"]'), { x: 365, y: 815 })
   await expectHit(drawer, await center(drawer.locator('[data-slot="theme-toggle"]')))

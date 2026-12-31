@@ -1,6 +1,7 @@
 import { useSearch } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { StaticBoard } from './board/static-board.tsx'
+import { PUZZLES_INTRO } from './copy.ts'
 import { ChessPageFrame } from './page-frame.tsx'
 import { ROOK_SAMPLE } from './samples.ts'
 
@@ -14,11 +15,7 @@ export function PuzzlesPage() {
     <StaticBoard fen={ROOK_SAMPLE.fen} label={ROOK_SAMPLE.label} className="max-w-xl" />
   )
   return (
-    <ChessPageFrame
-      page="puzzles"
-      opening={example === true}
-      intro="Replay up to 5 positions where you went wrong, all from the habit that costs you the most. Any move that keeps the same winning chances counts. If you miss, you see your opponent’s reply and try again."
-    >
+    <ChessPageFrame page="puzzles" opening={example === true} intro={PUZZLES_INTRO}>
       {ready ? (
         <Suspense fallback={placeholder}>
           <PracticeWorkspace />

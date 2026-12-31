@@ -1,6 +1,6 @@
 import { INDEXNOW_KEY_RULE, indexNowKey } from '../../../packages/config/src/indexnow.ts'
 import { submitIndexNow } from '../../production/submit-indexnow.mjs'
-import { notApplicable, STATUS } from '../lib/steps.mjs'
+import { notApplicable, notIndexable, STATUS } from '../lib/steps.mjs'
 
 /**
  * add-growth-autoprovision 任务 4.5（design 决策 9）：新站上线当天手动补一次 IndexNow 提交。
@@ -13,6 +13,8 @@ export const indexnowStep = {
   label: 'IndexNow 提交',
   scope: 'production',
   async run(ctx) {
+    const closed = notIndexable(ctx)
+    if (closed) return closed
     if (!ctx.env.INDEXNOW_KEY?.trim()) return notApplicable('未设置环境变量 INDEXNOW_KEY')
     const key = indexNowKey(ctx.env)
     if (!key) return notApplicable(INDEXNOW_KEY_RULE.zh)

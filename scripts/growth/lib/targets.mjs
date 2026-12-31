@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { siteIndexable } from '../../lib/site-indexable.mjs'
 import { parseJsonc, parsePlausibleSites } from '../../production/check-wrangler-envs.mjs'
 import { runCommand } from './exec.mjs'
 
@@ -180,9 +181,12 @@ export async function loadTargets({ root, appUrl, appUrlEnv, templateConfig } = 
     environments[name] = environmentTarget(name, wrangler.env?.[name]?.vars, {
       appUrl: appUrlEnv === name ? appUrl : undefined,
     })
+  const { production } = environments
   return {
     template: readTemplateVersion(root),
     environments,
+    // 整站收录开关；核对别的项目时本仓库的开关不适用
+    indexable: production.foreignAppUrl ? undefined : siteIndexable(root),
     adminMcp: await loadAdminMcp(root, config),
     analytics: {
       enabled: config.features?.analytics !== false,

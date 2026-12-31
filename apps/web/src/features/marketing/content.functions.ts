@@ -1,6 +1,6 @@
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
-import { allDocs, allGuides, allLegalPages, allPosts } from 'content-collections'
+import { allChangelogs, allDocs, allGuides, allLegalPages, allPosts } from 'content-collections'
 import { z } from 'zod'
 import { publicRead } from '../../server/public-read.ts'
 import { templateConfig } from '../../server/template-config.ts'
@@ -104,10 +104,24 @@ export const getLegalPage = createServerFn({ method: 'GET' })
   .handler(({ data }) => {
     const page = findLocalized(allLegalPages, data.slug, data.locale, defaultLocale, untranslated)
     if (!page) throw notFound()
+    const { markdown: _markdown, ...content } = page
     return {
-      ...page,
+      ...content,
       translations: translationLocales(allLegalPages, page.slug),
       links: getPageLinks(`/legal/${encodeURIComponent(page.slug)}`, data.locale, page.parent),
+    }
+  })
+
+export const getChangelog = createServerFn({ method: 'GET' })
+  .middleware([publicRead])
+  .inputValidator(z.object({ locale }))
+  .handler(({ data }) => {
+    const page = findLocalized(allChangelogs, 'changelog', data.locale, defaultLocale, untranslated)
+    if (!page) throw notFound()
+    return {
+      ...page,
+      translations: translationLocales(allChangelogs, page.slug),
+      links: getPageLinks('/changelog', data.locale),
     }
   })
 

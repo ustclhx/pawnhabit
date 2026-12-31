@@ -442,6 +442,15 @@ describe('目标推导', () => {
     assert.deepEqual(Object.keys(targets.environments), ['production'])
   })
 
+  it('整站收录开关随目标读取；没有开关的仓库与核对别的项目时不适用', async () => {
+    const file = 'apps/web/src/features/seo/indexing.project.ts'
+    const root = fixtureRoot({ [file]: 'export const SITE_INDEXABLE: boolean = false\n' })
+    assert.equal((await loadTargets({ root })).indexable, false)
+    const foreign = { root, appUrl: 'https://other.example', appUrlEnv: 'production' }
+    assert.equal((await loadTargets(foreign)).indexable, undefined)
+    assert.equal((await loadTargets({ root: fixtureRoot() })).indexable, undefined)
+  })
+
   it('--app-url 只作用于指定环境', async () => {
     const targets = await loadTargets({
       root: fixtureRoot(),

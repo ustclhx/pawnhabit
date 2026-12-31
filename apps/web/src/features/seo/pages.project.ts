@@ -1,6 +1,8 @@
 import type { TemplateConfig } from '@pawnhabit/config'
 import { CHESS_PAGES, type ChessPageKey, chessPage } from '../chess/pages.ts'
+import { localizedEntries } from '../marketing/content.ts'
 import type { SeoPage } from './metadata.ts'
+import type { Page } from './pages.ts'
 
 /**
  * 项目自有的公开页面注册入口（openspec seo-internal-linking design 决策 1）。
@@ -24,12 +26,37 @@ import type { SeoPage } from './metadata.ts'
  */
 export function projectPages({
   locale,
+  defaultLocale,
+  config,
+  content,
 }: {
   /** 当前生成的语言 */
   locale: string
   defaultLocale: string
   now: Date
   config: TemplateConfig
+  /** 页面内容写在内容集合里的（content-collections.ts） */
+  content: { readonly changelogs?: readonly Page[] }
 }): SeoPage[] {
-  return (Object.keys(CHESS_PAGES) as ChessPageKey[]).map((key) => chessPage(key, locale))
+  const changelog = localizedEntries(
+    content.changelogs ?? [],
+    locale,
+    defaultLocale,
+    config.i18n.untranslated,
+  ).map(
+    (entry): SeoPage => ({
+      path: '/changelog',
+      locale,
+      title: entry.title,
+      titleMain: entry.title,
+      description: entry.description,
+      parent: '/',
+      sourceLocale: entry.locale,
+      lastmod: entry.updatedAt,
+    }),
+  )
+  return [
+    ...(Object.keys(CHESS_PAGES) as ChessPageKey[]).map((key) => chessPage(key, locale)),
+    ...changelog,
+  ]
 }

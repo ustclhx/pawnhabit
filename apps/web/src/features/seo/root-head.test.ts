@@ -8,9 +8,10 @@ vi.mock('../app-shell/announcement-banner.tsx', () => ({ AnnouncementBanner: () 
 vi.mock('../i18n/language-controls.tsx', () => ({ LanguageControls: () => null }))
 
 import { Route } from '../../routes/__root.tsx'
+import { SITE_INDEXABLE } from './indexing.project.ts'
 
 describe('根布局页面 head', () => {
-  it('应用、账号、后台与登录类页面输出 noindex，公开营销和内容页面可索引', async () => {
+  it('应用、账号、后台与登录类页面输出 noindex，公开营销和内容页面随整站收录开关', async () => {
     const head = Route.options.head
     if (!head) throw new Error('Root head is missing')
     for (const pathname of [
@@ -29,7 +30,9 @@ describe('根布局页面 head', () => {
       const result = await head({ matches: [{ pathname }] } as Parameters<typeof head>[0])
       const robots = result?.meta?.find((meta) => meta && 'name' in meta && meta.name === 'robots')
       const isPrivate = /^\/(?:app|account|admin|login|register|reset-password)\b/.test(pathname)
-      expect(robots?.content, pathname).toBe(isPrivate ? 'noindex, nofollow' : undefined)
+      expect(robots?.content, pathname).toBe(
+        isPrivate || !SITE_INDEXABLE ? 'noindex, nofollow' : undefined,
+      )
     }
   })
 })

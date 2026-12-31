@@ -6,6 +6,8 @@
 //   3. 去掉脚本、样式与隐藏内容后，登记的文字（geo-facts.project.mjs）还在；开启计费时定价页要有看得见的金额与报价；
 //      只公开预告价格时要有看得见的金额，不能有购买入口和报价。
 //      只看页面源码里的文字，不加载样式表：用样式类或响应式规则藏起来的内容这里算有，要关掉脚本用浏览器另看一遍。
+//   4. 收录标记与整站收录开关（src/features/seo/indexing.project.ts）一致：不收录时每页的响应头与页面标签都要有 noindex，
+//      放开后都不能有。
 //
 // 用法：pnpm --filter @pawnhabit/web check:geo <站点地址> [--pricing <路径>]… [--require '<路径>=<文字>']…
 //   默认按 template.config.ts 检查各语言的首页与定价页，外加 geo-facts.project.mjs 里登记的页面。
@@ -22,6 +24,7 @@ import {
   siteOfHost,
 } from '../src/features/i18n/locale-url.ts'
 import { publicPricing } from '../src/features/marketing/public-pricing.ts'
+import { SITE_INDEXABLE } from '../src/features/seo/indexing.project.ts'
 import { NAMED_CRAWLERS } from '../src/features/seo/named-crawlers.ts'
 import {
   localizedPrivatePaths,
@@ -344,6 +347,28 @@ function statusProblem({ status, headers }) {
   return `返回 ${status}，应为 200${mitigated ? `；像是被 Cloudflare 拦下的，关掉 Bot Fight Mode、AI Labyrinth，核对 WAF 规则，并${CLOUDFLARE_FIX}` : ''}`
 }
 
+/** 页面里有没有写着 noindex 的 robots 标签 */
+const hasNoindexTag = (node) =>
+  (node.tagName === 'meta' &&
+    /^robots$/i.test(attribute(node, 'name') ?? '') &&
+    /\bnoindex\b/i.test(attribute(node, 'content') ?? '')) ||
+  (node.childNodes ?? []).some(hasNoindexTag)
+
+/** 响应头与页面标签是否都和整站收录开关一致 */
+function indexingProblems({ headers, body }, indexable) {
+  const marks = [
+    ['响应头 X-Robots-Tag', /\bnoindex\b/i.test(headers.get('x-robots-tag') ?? '')],
+    ['页面的 robots 标签', hasNoindexTag(parse(body))],
+  ]
+  return marks.flatMap(([name, noindex]) =>
+    noindex !== indexable
+      ? []
+      : indexable
+        ? [`整站收录已放开，${name}却写着 noindex，搜索引擎不会收录这一页`]
+        : [`整站不收录，${name}却没有 noindex，这一页可能被收录`],
+  )
+}
+
 /** 返回问题清单；全部通过时为空数组 */
 export async function checkGeo({
   baseUrl,
@@ -353,6 +378,7 @@ export async function checkGeo({
   facts,
   privatePaths,
   sharePaths,
+  indexable = SITE_INDEXABLE,
   fetchImpl = fetch,
 }) {
   const problems = []
@@ -377,10 +403,13 @@ export async function checkGeo({
         ? [`打不开：${response.failure}`]
         : response.status !== 200
           ? [statusProblem(response)]
-          : pageProblems(response.body, {
-              facts: Object.hasOwn(facts, path) ? facts[path] : [],
-              ...(langs.has(path) && { pricing, lang: langs.get(path) }),
-            })
+          : [
+              ...indexingProblems(response, indexable),
+              ...pageProblems(response.body, {
+                facts: Object.hasOwn(facts, path) ? facts[path] : [],
+                ...(langs.has(path) && { pricing, lang: langs.get(path) }),
+              }),
+            ]
       for (const problem of list) found.set(problem, [...(found.get(problem) ?? []), agent])
     }
     for (const [problem, agents] of found)
@@ -514,7 +543,7 @@ async function main() {
     return
   }
   console.log(
-    `check-geo: ${plan.baseUrl} 通过。点名的 ${NAMED_CRAWLERS.length} 个爬虫都放行；${plan.pages.join('、')} 不执行脚本可读，登记的 ${Object.values(plan.facts).flat().length} 条文字都在`,
+    `check-geo: ${plan.baseUrl} 通过。点名的 ${NAMED_CRAWLERS.length} 个爬虫都放行；${plan.pages.join('、')} 不执行脚本可读，登记的 ${Object.values(plan.facts).flat().length} 条文字都在。${SITE_INDEXABLE ? '收录已放开' : '整站不收录中：搜索引擎现在不会收录本站，放开时改 src/features/seo/indexing.project.ts'}`,
   )
 }
 

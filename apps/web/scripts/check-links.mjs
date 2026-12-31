@@ -15,6 +15,7 @@ import https from 'node:https'
 import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
+import { SITE_INDEXABLE } from '../src/features/seo/indexing.project.ts'
 import { localizedPrivatePaths } from '../src/features/seo/private-paths.ts'
 import {
   ACCEPT_LANGUAGE_VARIANTS,
@@ -163,6 +164,8 @@ async function fetchPage({ origin, send, internalHosts, promptMarkers }, path, p
       return { url, status: response.status, setCookies }
     }
     const parsed = parsePage(await response.text(), { promptMarkers })
+    // 整站不收录是暂时的：这时每页都带同一个标记，忽略它，规范地址与链接仍按放开收录后的样子检查
+    if (!SITE_INDEXABLE) parsed.robots = null
     return {
       url,
       status: response.status,
