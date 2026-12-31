@@ -55,21 +55,26 @@ const server = createServer(async (request, response) => {
   await platform.answer(name, response)
 })
 
-const start = (config: string) =>
+/**
+ * 数据目录按程序分开：同时启动的几个共用一个目录，会抢同一个 SQLite 文件，抢输的启动即崩（SQLITE_BUSY），
+ * 而发给它的请求会一直没有回应。计数 Worker 重启时用回自己的目录，冷却才留得住。
+ */
+const start = (config: string, name: string) =>
   unstable_startWorker({
     config,
     dev: {
       server: { hostname: '127.0.0.1', port: 0 },
       inspector: false,
-      logLevel: 'none',
+      // 启动失败只写日志、不抛给调用方，不能关掉
+      logLevel: 'error',
       watch: false,
       remote: false,
-      persist: join(root, 'state'),
+      persist: join(root, 'state', name),
       registry: join(root, 'registry'),
     },
   })
 const startLimiter = async () => {
-  const worker = await start(path('../wrangler.limiter.jsonc'))
+  const worker = await start(path('../wrangler.limiter.jsonc'), 'limiter')
   await worker.ready
   return worker
 }
@@ -91,7 +96,7 @@ const startMain = async (index: number) => {
       },
     }),
   )
-  const worker = await start(config)
+  const worker = await start(config, `main-${index}`)
   await worker.ready
   return worker
 }
