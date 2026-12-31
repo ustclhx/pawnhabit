@@ -405,6 +405,10 @@ node scripts/deploy/manual-production.project.mjs --commit <提交>    # 发布�
 
 两种写法都按完整提交号新建临时检出，在里面安装、构建和部署，结束后删除；开始之后再改工作区，不影响这次发布的内容。同一台机器上，同一仓库的各个工作树同时只能有一次发布，第二次会立即停下并说明是哪个进程在发。只从这一台机器发：不同机器之间没有互斥。
 
+发布中途按 Ctrl+C 可能留下临时检出，不影响下次发布：先用 `pgrep -fl manual-production.project.mjs` 确认没有发布在进行，再从 `git worktree list` 里找出路径含 `manual-production-target-` 的一项，运行 `git worktree remove --force <该路径>`，最后删掉它的上级目录 `manual-production-target-…`。
+
+脚本提示锁的内容认不出、进程不是在发布、或另一次发布正在接手时，要人工处理：先用上面的命令确认没有发布进程（提示里有进程号的，再用 `ps -p <进程号>` 看它是什么），确认后只删提示里写的那一个：锁文件 `manual-production.lock` 或接手目录 `manual-production.lock.takeover`，两者都在各工作树共用的 git 目录（`git rev-parse --git-common-dir`）。有发布在进行时不要删。
+
 脚本只发布已在 `origin/main` 上、且 main 的 CI 已成功的提交，没有绕过参数；目标提交或线上的站带账号时拒绝运行；构建后主 Worker 没有绑定 `IMPORT_QUEUE`、或计数 Worker 的迁移里没有 `ImportQueue`，也会在部署前停下。任一步失败就停下，并写明线上可能处在什么状态。`deploy-production.yml` 要连生产数据库，只用于带账号的站。
 
 **以后加账号**，网址都不变：
