@@ -9,6 +9,8 @@
 - `/api/admin/observability/sentry-test` 写在 `server.ts` 里，不在路由表中，会直接取数据库。只按路由表关接口会漏掉它。
 - Start 对 `Accept` 不含 HTML 的未知地址返回 406，不是 404。所以不能只把路由去掉，入口要自己给出 404。
 - `auth.enabled` 目前不存在；新增后，只有少数几处入口会读它，现有单元测试和集成测试直接调用业务函数，不经过入口。
+- IndexNow 密钥文件的地址是动态的 `/<密钥>.txt`，由 `server.ts` 的 `indexNowKeyFile` 在路由之外返回，也不在路由表里。
+- 404 页的按钮按浏览器真实地址判断：在 `/app`、`/account`、`/admin` 下指向 `/app`；服务端看到的是改写后的地址，指向 `/`，两边会不一致。
 - 导入队列分支会给主程序加 `IMPORT_QUEUE`，类放在计数程序里，不增加第四个程序。
 
 ## Goals / Non-Goals
@@ -21,7 +23,7 @@
 
 **Non-Goals**
 
-- 自托管（Node）的零库运行。首版开关只作用于 Cloudflare，自托管构建时打印一行提示，行为不变（见决策 9）。
+- 自托管（Node）的零库运行。首版开关只作用于 Cloudflare（见决策 9）。
 - 从产物里删掉账号代码。它们仍会编译进去，只是到不了。
 - 收录、统计、法律页等其他上线事项。
 
@@ -50,6 +52,8 @@
 新增 `apps/web/src/server/accountless.ts`，在 `server.ts` 里位于错误上报自检、插件、后台守卫之前执行。`auth.enabled` 为 `true` 时它立即放行，后面的流程一行不变。
 
 路径先用框架的 `getNormalizedURL` 规范化，再去掉语言前缀和末尾斜杠，忽略大小写与清单比较。清单只放行，任何比不上的写法都是 404，换编码或大小写绕不过去；公开页的大小写变体仍交给路由器按现状处理。
+
+IndexNow 密钥文件在拦截之前判断：配了密钥且地址逐字相同就照常返回，其余 `.txt` 地址仍走清单。
 
 放行清单在项目自有文件 `apps/web/src/server/accountless-routes.project.ts`：
 
@@ -83,7 +87,7 @@ server functions 按函数 ID 放行：复用 `PUBLIC_READ_FUNCTIONS` 登记表�
 | 插件 | 后台 MCP、agents、media、studio 的页面与接口：配置校验要求插件为空，本就不挂载，入口也会拦 |
 | server functions | 登录、账号、工作区、后台、支付、AI、文件、通知、设置、分享、注销、组件预览等目录下的全部函数，以及插件里的函数 |
 
-守住它的测试：列出生成的路由表，每条路由必须在放行清单或明确的关闭清单里，新增路由没归类就失败，并提示改哪个文件。
+守住它的测试：列出生成的路由表，每条路由必须在放行清单或明确的关闭清单里，新增路由没归类就失败。报错写出这条路由、清单文件的完整路径，以及“对外公开加到 `PUBLIC_ROUTES`，需要账号或数据库加到 `CLOSED_ROUTES`”。后面要加的 `/changelog`、`/llms-full.txt`、`/privacy`、`/terms` 照此各加一行。
 
 放弃从路由树过滤（`marketing.enabled` 的做法）：漏掉不在路由表里的接口，且非 HTML 请求会得到 406。放弃逐个路由加判断：要改几十个模板文件，新增的容易漏。
 
@@ -92,6 +96,7 @@ server functions 按函数 ID 放行：复用 `PUBLIC_READ_FUNCTIONS` 登记表�
 - `prerender.ts`：`auth.enabled` 为 `false` 时登录类清单为空。构建和 `check-auth-html.mjs` 用同一份清单，多出一份就构建失败。
 - 公告与代登录横幅由另一分支改成空闲后加载。合并它之后，在 `__root.tsx` 的加载入口处判断开关，关闭时不加载模块、不发请求。
 - 公开页指向 `/login`、`/register`、`/app` 的链接由现有链接检查按死链拦截（本站已是 `enforce`）。
+- 404 页与兜底错误页在账号关闭时一律回首页，服务端和浏览器得到同一个地址，不产生水合错误。
 - 多语言站点关账号时，`localizeRequest` 不读会话，只按地址定语言。
 
 ### 4. 环境校验、运行时与健康接口
@@ -137,12 +142,15 @@ server functions 按函数 ID 放行：复用 `PUBLIC_READ_FUNCTIONS` 登记表�
 新增项目自有的 `scripts/deploy/manual-production.project.mjs`，结构参照同模板另一个项目已在用的脚本：外部动作都可注入，便于用假接口测试。
 
 1. 核对凭据、工作区干净。`--commit <提交>` 时在临时工作树里构建，结束后删除。
-2. 目标提交的 `auth.enabled` 必须是 `false`，否则拒绝并提示改用带迁移的发布流程。
-3. 线上健康接口若显示数据库为 `up`，拒绝：说明带账号的版本已经上线，这个脚本会把登录关掉。
-4. 核对生产域名 → 解析资源 → `deploy-web check`（域名归属）。
-5. 删除旧产物 → 构建 → 核对产物里的提交号 → `check-build`。
-6. `deploy-web deploy`：计数程序 → 主程序 → 前置，顺序和逐步健康检查沿用现有逻辑。
-7. `verify-activation` → 站点隔离 → 逐页冒烟 → 关闭的地址抽查 404 → 价格页。
+2. 取回最新的 `origin/main`。目标提交（含退回的旧提交）必须在 `origin/main` 历史上，且有成功的 main CI 记录。直接调用 `release-policy.mjs` 的 `isOnMainViaGit` 与 `checkCi`，固定用上线后的规则，不读环境里的绕过变量，也没有绕过参数。
+3. 目标提交的 `auth.enabled` 必须是 `false`，否则拒绝并提示改用带迁移的发布流程。
+4. 线上健康接口若显示数据库为 `up`，拒绝：说明带账号的版本已经上线，这个脚本会把登录关掉。
+5. 核对生产域名 → 解析资源 → `deploy-web check`（域名归属）。
+6. 删除旧产物 → 构建 → 核对产物里的提交号 → `check-build`。
+7. `deploy-web deploy`：计数程序 → 主程序 → 前置，顺序和逐步健康检查沿用现有逻辑。
+8. `verify-activation` → 站点隔离 → 逐页冒烟 → 关闭的地址抽查 404 → 价格页。
+
+冒烟与站点隔离只看状态码、地址归属和版本，不看是否可收录，所以整站带不收录标记时同样通过。错误追踪首版不接，脚本不上传源码映射，也不留可选分支。
 
 任一步失败立即停止。凭据只读环境变量 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`，不打印。
 
@@ -163,7 +171,7 @@ server functions 按函数 ID 放行：复用 `PUBLIC_READ_FUNCTIONS` 登记表�
 
 `test:accountless` 启动三个构建产物，把主程序绑定裁成 `env.production` 声明的那些，不提供任何数据库地址和密钥，然后逐个地址核对：公开地址 200，决策 2 表中每个地址 404，变体（末尾斜杠、大小写、编码、不同 `Accept`、POST）不出现 5xx；日志里没有未处理异常；导入接口用假平台应答。另起一次缺 `RATE_LIMITER` 的，确认拒绝启动。
 
-浏览器用例打开五个公开页，等到空闲后，断言没有发往 `/api/auth`、未放行函数的请求。
+浏览器用例打开五个公开页，等到空闲后，断言没有发往 `/api/auth`、未放行函数的请求；再打开 `/app` 和 `/admin`，断言状态 404、按钮指向首页、没有页面错误。
 
 **耗时。** 依据 2026-12-31 两次 CI 记录：构建作业全程约 2.5 分钟，其中无缓存的构建 16 秒、`test:front` 34–37 秒；整套 CI 的时长由 `test-web`（约 9.6 分钟）决定。
 
@@ -184,6 +192,7 @@ server functions 按函数 ID 放行：复用 `PUBLIC_READ_FUNCTIONS` 登记表�
 | `apps/web/src/server/health.ts`、`routes/api/health.ts` | `disabled` 返回 | 低 |
 | `apps/web/src/features/marketing/prerender.ts` | 登录类清单为空 | 低 |
 | `apps/web/src/features/i18n/request.server.ts` | 不读会话 | 低 |
+| `apps/web/src/features/marketing/not-found.tsx` | 回首页 | 低 |
 | `apps/web/src/routes/__root.tsx` | 横幅加载判断 | 中：等横幅分支合并后再改 |
 | 决策 5 的五个脚本 | 按开关分支 | 中：发布脚本会随模板更新 |
 | `e2e/*/vite.ts` 与 `e2e/*.vite.ts` | 各加一行替换配置 | 低 |
@@ -197,7 +206,7 @@ server functions 按函数 ID 放行：复用 `PUBLIC_READ_FUNCTIONS` 登记表�
 
 ### 9. 自托管保持原样
 
-自托管的检查会在 main 上自动构建镜像并走登录验收。首版若让开关作用于它，要么这些检查失败，要么还得改一套镜像流程，而本站不用自托管。所以 `auth.enabled: false` 不影响自托管，构建时打印提示，并在配置注释和项目结构文档写明。
+自托管的检查会在 main 上自动构建镜像并走登录验收。首版若让开关作用于它，要么这些检查失败，要么还得改一套镜像流程，而本站不用自托管。所以 `auth.enabled: false` 不影响自托管，只在文档写明：不带账号的站不支持自托管发布。
 
 ### 10. 以后加账号
 
@@ -241,13 +250,6 @@ server functions 按函数 ID 放行：复用 `PUBLIC_READ_FUNCTIONS` 登记表�
 6. check、typecheck、依赖检查、完整测试、构建、体积、GEO 通过；首页脚本不超过 220,000 B；棋类用例 163/163 连续 3 轮。
 7. 全程不访问线上 Cloudflare、域名和密钥。
 
-## Open Questions
+## 已定事项
 
-需要协调者定，括号里是推荐：
-
-1. 开关用 `auth.enabled`，默认 `true`（推荐）。
-2. `/s/*` 与分享图一并关闭（推荐；它们依赖数据库，以后随账号恢复）。
-3. 两种构建都在合并前跑，不只放 Nightly（推荐；整套 CI 等待时间预计不变）。
-4. 不带账号时健康接口返回 200 与 `disabled`（推荐；外部监控若写死 `up` 需要知会）。
-5. 自托管首版不受开关影响（推荐）。
-6. 本机发布脚本另建项目自有文件，不改 `deploy-production.yml`（推荐）。
+协调者 2026-12-31 同意以下六点：开关用 `auth.enabled`，默认 `true`；分享页与分享图一并关闭；两种构建都在合并前跑；健康接口返回 200 与 `disabled`；自托管首版不受开关影响；本机发布脚本单独新建，不改 `deploy-production.yml`。
