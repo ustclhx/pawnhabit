@@ -5,7 +5,7 @@ import { AppError } from '@pawnhabit/shared'
 const POLL_MS = 100
 const MAX_POLL_MS = 1_000
 /** 让位前的收尾最多等多久：对方的连接关不掉也不能拖住访客 */
-const CLEANUP_MS = 1_000
+export const CLEANUP_MS = 1_000
 
 export interface Clock {
   now(): number
@@ -34,7 +34,7 @@ export class SourceRateLimited extends AppError {
 export interface QueueLimits {
   /** 最多排多久 */
   readonly waitMs: number
-  /** 轮到后，对外请求总共能用多久 */
+  /** 从取号算起，对外请求总共能用多久，到点全部中止 */
   readonly workMs: number
   /** 没有让位时，位置多久后到期由后面的人接手；比 `workMs` 长出限流后最少要停的时间 */
   readonly holdMs: number
@@ -42,8 +42,8 @@ export interface QueueLimits {
 
 /** 轮到之后的这段占用 */
 export interface Hold {
-  /** 对外请求还能用多少毫秒，不大于 0 就不能再发 */
-  left(): number
+  /** 总时限到了就取消：每次对外请求都要带上它，已取消就不能再发 */
+  readonly signal: AbortSignal
   /** 让位之前要做完的收尾，例如关掉对方没发完的正文；失败或迟迟不结束都不影响结果 */
   beforeLeave(cleanup: () => Promise<unknown> | undefined): void
 }
@@ -86,9 +86,15 @@ export class PlatformQueue {
   async #work<T>(ticket: string, until: number, task: (hold: Hold) => Promise<T>): Promise<T> {
     const cleanups: (() => Promise<unknown> | undefined)[] = []
     let release = true
+    // 刚收到放行结果，这时的时钟是准的，只读这一次，之后全靠计时器：Workers 的时钟在同步执行中不走，再读可能偏早
+    // （https://developers.cloudflare.com/workers/reference/security-model/ ，2026-12-31 核对）
+    const expiry = new AbortController()
+    const expire = () => expiry.abort(new DOMException('Import ran out of time', 'TimeoutError'))
+    const left = until - this.clock.now()
+    const timer = left > 0 ? setTimeout(expire, left) : expire()
     try {
       return await task({
-        left: () => until - this.clock.now(),
+        signal: expiry.signal,
         beforeLeave: (cleanup) => void cleanups.push(cleanup),
       })
     } catch (error) {
@@ -100,6 +106,7 @@ export class PlatformQueue {
         )
       throw error
     } finally {
+      if (timer) clearTimeout(timer)
       if (cleanups.length > 0)
         await Promise.race([
           Promise.allSettled(cleanups.map(async (cleanup) => cleanup())),

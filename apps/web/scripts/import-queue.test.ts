@@ -292,6 +292,18 @@ it('对方报错却一直不发完正文：先断开再放下一个（自托管�
   expect(platform.most).toBe(1)
 })
 
+it('对方一直不回答：到总时限就中止并按超时结束，马上放下一个', async () => {
+  platform.answer = (name, response) => {
+    if (name !== 'stuck') response.end(games(name))
+  }
+  const stuck = load(0, 'stuck', { holdMs: 1_000 })
+  await expect.poll(() => platform.names).toEqual(['stuck'])
+  const next = load(1, 'next')
+  expect(await stuck).toMatchObject({ status: 504, error: { code: 'SOURCE_TIMEOUT' } })
+  expect(await next).toMatchObject({ status: 200 })
+  expect(platform.most).toBe(1)
+}, 30_000)
+
 it('同一来源 10 分钟 10 次，几个实例合起来算；超限的不对外请求，别的访客照常', async () => {
   platform.answer = (name, response) => void response.end(games(name))
   await Promise.all([0, 1, 2].map(connected))

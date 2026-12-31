@@ -9,7 +9,13 @@ import { AppError } from '@pawnhabit/shared'
 import type { WebRuntime } from '../../../server/runtime.ts'
 import type { Platform } from '../game/pgn.ts'
 import { type ImportedGame, type ImportResponse, isPlatform, PLATFORM_NAMES } from './games.ts'
-import { type Hold, PlatformQueue, type QueueLimits, SourceRateLimited } from './queue.server.ts'
+import {
+  CLEANUP_MS,
+  type Hold,
+  PlatformQueue,
+  type QueueLimits,
+  SourceRateLimited,
+} from './queue.server.ts'
 
 /** 一次给最近几盘：30 局体检要用满 */
 export const GAME_LIMIT = 30
@@ -22,10 +28,17 @@ const MIN_COOLDOWN_SECONDS = 60
 /** 平台要求能认出来访程序；不写任何人的邮箱 */
 const USER_AGENT = 'PawnHabit/1.0 (+https://pawnhabit.com; one request at a time)'
 
-/** 从取号算起，对外请求最晚到什么时候：放行结果最晚送到的时间，加上三个请求都用满时限 */
-const WORK_MS = TURN_TIMEOUT_MS + MAX_REQUESTS * REQUEST_TIMEOUT_MS
-/** 计时器到点后晚一点才执行的余量 */
-const TIMER_SLACK_MS = 1_000
+/**
+ * 访客断开后，Workers 的 waitUntil 最多再跑这么久
+ * （https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil ，2026-12-31 核对）
+ */
+export const BACKGROUND_MS = 30_000
+/** 留给让位送达的时间 */
+const LEAVE_MS = 1_000
+/** 从取号算起，对外请求最晚到什么时候：之后还要记冷却、收尾、让位，访客一轮到就断开也要来得及做完 */
+const WORK_MS = BACKGROUND_MS - TURN_TIMEOUT_MS - CLEANUP_MS - LEAVE_MS
+/** 计时器晚执行的余量：同步处理时计时器不会触发，到点的中止要等它结束 */
+const TIMER_SLACK_MS = 5_000
 
 export const LIMITS: QueueLimits = {
   waitMs: 30_000,
@@ -127,15 +140,13 @@ async function request(
 ): Promise<string> {
   const name = PLATFORM_NAMES[platform]
   try {
-    // 占用到期后下一位可能已经在请求了：不再发
-    const left = hold.left()
-    if (left <= 0) throw new DOMException('Import ran out of time', 'TimeoutError')
+    hold.signal.throwIfAborted()
     const response = await deps.fetch(url, {
       headers: { accept, 'user-agent': USER_AGENT },
       // 只访问写死的两个域名：对方要跳到别处时不跟过去
       redirect: 'manual',
       // 正文也算在时限内：Lichess 边查边发，可能连上后很久才发完
-      signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, left)),
+      signal: AbortSignal.any([hold.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
     })
     // 先看状态再读正文：限流要立刻记下，不能因为正文读不完而丢掉
     if (!response.ok) hold.beforeLeave(() => response.body?.cancel())

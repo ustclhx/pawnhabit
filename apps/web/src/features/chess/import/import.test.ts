@@ -1,8 +1,20 @@
-import { createMemoryTurnQueues, MAX_WAITING, type TurnQueue } from '@pawnhabit/platform'
+import {
+  createMemoryTurnQueues,
+  MAX_WAITING,
+  TURN_TIMEOUT_MS,
+  type TurnQueue,
+} from '@pawnhabit/platform'
 import { AppError } from '@pawnhabit/shared'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { cooldownSeconds, createQueues, GAME_LIMIT, importGames, LIMITS } from './import.server.ts'
-import { PlatformQueue } from './queue.server.ts'
+import {
+  BACKGROUND_MS,
+  cooldownSeconds,
+  createQueues,
+  GAME_LIMIT,
+  importGames,
+  LIMITS,
+} from './import.server.ts'
+import { CLEANUP_MS, PlatformQueue } from './queue.server.ts'
 
 const lichessGame = (id: string, change: object = {}) => ({
   id,
@@ -429,24 +441,119 @@ it('放行后停顿到超过期限才恢复：不再发请求，按超时结束�
   ).resolves.toMatchObject({ username: 'next' })
 })
 
-it('整个导入共用一个期限：每个请求只用剩下的时间，到期后不再发下一个', async () => {
-  const timeout = vi.spyOn(AbortSignal, 'timeout')
-  const spend = [LIMITS.workMs - 5_000, 5_000]
-  const api = deps((url) => {
-    vi.setSystemTime(Date.now() + (spend.shift() ?? 0))
-    return Response.json(
-      url.endsWith('/archives')
-        ? { archives: ['2026/11', '2026/12'].map((month) => `https://x.example/games/${month}`) }
-        : { games: [] },
-    )
+/** 按给定耗时回答的假平台，请求被取消就中断 */
+const slowly = (spend: number[], answer: Handler): Handler => {
+  const left = [...spend]
+  return (url, init) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve(answer(url, init)), left.shift() ?? 0)
+      init?.signal?.addEventListener('abort', () => {
+        clearTimeout(timer)
+        reject(init.signal?.reason)
+      })
+    })
+}
+const chessComMonths: Handler = (url) =>
+  Response.json(
+    url.endsWith('/archives')
+      ? { archives: ['2026/11', '2026/12'].map((month) => `https://x.example/games/${month}`) }
+      : { games: [] },
+  )
+/** 主程序用自己的时钟，队伍用另一个 */
+const withClock = (line: TurnQueue, now: () => number) => {
+  const queue = new PlatformQueue('Chess.com', LIMITS, line, undefined, {
+    now,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   })
-  await expect(importGames('chess.com', 'tester', api)).rejects.toMatchObject({
+  return { 'chess.com': queue, lichess: queue }
+}
+
+it('访客一轮到就断开，也来得及中止请求、记冷却、收尾', () => {
+  expect(LIMITS.workMs + TURN_TIMEOUT_MS + CLEANUP_MS).toBeLessThanOrEqual(BACKGROUND_MS)
+})
+
+it('请求都很慢：到总时限就中止并让位，不再发下一次；主程序的时钟不走也一样', async () => {
+  const line = createMemoryTurnQueues()('chess.com')
+  const api = {
+    ...deps(slowly([11_000, 11_000, 11_000], chessComMonths)),
+    queues: withClock(line, () => 0),
+  }
+  const slow = expect(importGames('chess.com', 'tester', api)).rejects.toMatchObject({
     code: 'SOURCE_TIMEOUT',
     status: 504,
   })
-  expect(api.calls).toHaveLength(2)
-  expect(timeout.mock.calls).toEqual([[15_000], [5_000]])
-  timeout.mockRestore()
+  await vi.advanceTimersByTimeAsync(LIMITS.workMs - 1)
+  expect(api.calls.map(({ init }) => init?.signal?.aborted)).toEqual([false, false, false])
+  expect((await line.take('next', 1_000)).state).toBe('waiting')
+  await vi.advanceTimersByTimeAsync(1)
+  await slow
+  expect(api.calls.at(-1)?.init?.signal?.aborted).toBe(true)
+  expect(await line.take('next', 1_000)).toEqual({ state: 'ready' })
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('上一个请求结束时总时限已到，不再发下一个', async () => {
+  const api = deps(async (url) => {
+    await new Promise((resolve) => setTimeout(resolve, LIMITS.workMs))
+    return chessComMonths(url)
+  })
+  const late = expect(importGames('chess.com', 'tester', api)).rejects.toMatchObject({
+    code: 'SOURCE_TIMEOUT',
+  })
+  await vi.advanceTimersByTimeAsync(LIMITS.workMs)
+  await late
+  expect(api.calls).toHaveLength(1)
+})
+
+it('正常结束后不留计时', async () => {
+  await importGames(
+    'lichess',
+    'tester',
+    deps(() => ndjson(lichessGame('a'))),
+  )
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('主程序的时钟落后、计时器也被同步处理拖晚：冷却没记下时，从收到 429 起仍挡满 60 秒', async () => {
+  const memory = createMemoryTurnQueues()('chess.com')
+  const line: TurnQueue = {
+    ...memory,
+    // 放行的结果过 2 秒才送到
+    take: async (ticket, holdMs) => {
+      const turn = await memory.take(ticket, holdMs)
+      await new Promise((resolve) => setTimeout(resolve, 2_000))
+      return turn
+    },
+    coolDown: () => Promise.reject(new Error('down')),
+  }
+  let lag = 0
+  let limitedAt = 0
+  const api = {
+    ...deps(
+      slowly([11_000, LIMITS.workMs - 13_001], (url, init) => {
+        if (!url.endsWith('/archives')) {
+          limitedAt = Date.now()
+          return new Response('', { status: 429 })
+        }
+        // 同步处理 3 秒：真实时间走了，主程序的时钟和计时器都没走
+        lag += 3_000
+        vi.setSystemTime(Date.now() + 3_000)
+        return chessComMonths(url, init)
+      }),
+    ),
+    queues: withClock(line, () => Date.now() - lag),
+  }
+  const limited = expect(importGames('chess.com', 'tester', api)).rejects.toMatchObject({
+    code: 'RATE_LIMITED',
+  })
+  await vi.advanceTimersByTimeAsync(LIMITS.workMs)
+  await limited
+  // 这个 429 比总时限还晚到，靠余量挡住
+  expect(limitedAt).toBe(LIMITS.workMs + 2_999)
+  vi.setSystemTime(limitedAt + 60_000)
+  expect((await memory.take('next', 1_000)).state).toBe('waiting')
+  vi.setSystemTime(LIMITS.holdMs)
+  expect(await memory.take('next', 1_000)).toEqual({ state: 'ready' })
 })
 
 it('冷却没能记下时，从最晚收到 429 算起，占用仍挡满 60 秒', async () => {
@@ -472,7 +579,7 @@ it('冷却没能记下时，从最晚收到 429 算起，占用仍挡满 60 秒'
   const next = importGames('lichess', 'three', api)
   await vi.advanceTimersByTimeAsync(10_000)
   expect(api.calls).toHaveLength(1)
-  await vi.advanceTimersByTimeAsync(2_000)
+  await vi.advanceTimersByTimeAsync(LIMITS.holdMs - LIMITS.workMs - 59_000)
   await expect(next).resolves.toMatchObject({ username: 'three' })
 })
 
