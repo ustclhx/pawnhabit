@@ -359,7 +359,8 @@ it('同一来源 10 分钟 10 次，几个实例合起来算；超限的不对�
   for (const result of denied)
     expect(result).toEqual({
       status: 429,
-      error: { code: 'RATE_LIMITED', message: 'Too many requests, please try again later' },
+      // 等多久取自真实窗口
+      error: { code: 'RATE_LIMITED', message: expect.stringMatching(/10 minutes.*PGN/) },
     })
   expect(platform.names).toHaveLength(10)
   expect(platform.most).toBe(1)

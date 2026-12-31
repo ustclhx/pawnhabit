@@ -235,6 +235,58 @@ it('Lichess 只留下完的标准对局', async () => {
   expect(Object.fromEntries(query)).toMatchObject({ ongoing: 'false', clocks: 'true' })
 })
 
+const CUSTOM = '[SetUp "1"]\n[FEN "qqqqkqqq/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1"]\n'
+const STANDARD = '[FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"]\n'
+
+it.each([
+  ['lichess', 1],
+  ['chess.com', 3],
+] as const)(
+  '%s 的让子局与自定义局面不占名额，不多发请求；一盘都不剩时说明没有标准对局',
+  async (platform, most) => {
+    let mixed = true
+    const api = deps((url) => {
+      if (url.endsWith('/archives'))
+        return Response.json({
+          archives: ['2026/10', '2026/11', '2026/12'].map(
+            (month) => `https://x.example/games/${month}`,
+          ),
+        })
+      const starts = mixed
+        ? [...Array<string>(5).fill(CUSTOM), STANDARD, ...Array<string>(GAME_LIMIT - 1).fill('')]
+        : [CUSTOM]
+      if (platform === 'lichess')
+        return ndjson(
+          ...starts.map((start, index) =>
+            lichessGame(`g${index}`, { pgn: `${start}\n1. e4 e5 1-0` }),
+          ),
+        )
+      // 本月只够一部分，其余的从上个月补
+      const part = !mixed ? starts : url.endsWith('/12') ? starts.slice(0, 10) : starts.slice(10)
+      return Response.json({
+        games: part.map((start, index) => ({
+          url: `https://www.chess.com/game/live/${index}`,
+          pgn: `[Site "Chess.com"]\n${start}\n1. e4 e5 1-0`,
+          rules: 'chess',
+          time_class: 'rapid',
+          end_time: 1,
+          white: { username: 'Tester', result: 'win' },
+          black: { username: 'Rival', result: 'resigned' },
+        })),
+      })
+    })
+    const { games } = await importGames(platform, 'tester', api)
+    expect(games).toHaveLength(GAME_LIMIT)
+    expect(games.some(({ pgn }) => pgn.includes(CUSTOM))).toBe(false)
+    expect(games.filter(({ pgn }) => pgn.includes(STANDARD))).toHaveLength(1)
+    expect(api.calls).toHaveLength(most)
+
+    mixed = false
+    await expect(importGames(platform, 'tester', api)).rejects.toMatchObject({ code: 'NO_GAMES' })
+    expect(api.calls).toHaveLength(most * 2)
+  },
+)
+
 it('Chess.com 从最近的月份往前取，带可识别的程序名且没有邮箱', async () => {
   const game = (id: number, rules = 'chess') => ({
     url: `https://www.chess.com/game/live/${id}`,

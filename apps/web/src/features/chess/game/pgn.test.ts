@@ -1,5 +1,9 @@
-import { readFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { expect, it } from 'vitest'
+import { ENGINE_RELEASE } from '../engine/release.ts'
 import { bandFor } from './bands.ts'
 import { hashText, PgnError, parseClock, parseGame, parseTimeControl, sameGame } from './pgn.ts'
 
@@ -77,6 +81,63 @@ it.each([
   expect(() => parseGame(pgn)).toThrow(PgnError)
   expect(() => parseGame(pgn)).toThrow(reason)
 })
+
+it('起始局面不合法时说的是起始局面，不是着法', () => {
+  const noKing =
+    '[SetUp "1"]\n[FEN "rnbq1bnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1"]\n\n1. e4 *'
+  expect(() => parseGame(noKing)).toThrow(PgnError)
+  expect(() => parseGame(noKing)).toThrow('FEN')
+})
+
+/** 随站分发的引擎能不能算这个局面；拒绝时它直接退出，不给 bestmove */
+const engineAccepts = (script: string, fen: string) =>
+  new Promise<boolean>((resolve) => {
+    const engine = spawn(process.execPath, [script])
+    let output = ''
+    engine.stdout.on('data', (chunk) => {
+      output += chunk
+      if (/^bestmove /m.test(output)) engine.kill()
+    })
+    engine.on('close', () => resolve(/^bestmove [a-h]/m.test(output)))
+    // 不关输入：输入一结束引擎就退出，等不到结果
+    engine.stdin.write(`uci\nposition fen ${fen}\ngo nodes 100\n`)
+  })
+
+it('自定义起始局面：引擎能算的照常读，引擎拒绝的说明原因', async () => {
+  // 引擎脚本是 CommonJS，要放到没有 "type": "module" 的目录里才能在 Node 里跑
+  const directory = mkdtempSync(join(tmpdir(), 'engine-'))
+  for (const { url } of [ENGINE_RELEASE.script, ENGINE_RELEASE.wasm])
+    copyFileSync(
+      new URL(`../../../../public${url}`, import.meta.url),
+      join(directory, basename(url)),
+    )
+  try {
+    for (const [fen, move, reason] of [
+      ['rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/R3KBNR w KQkq - 0 1', '1. e4', null],
+      ['rnbq1b1r/pp2pkp1/2p2n1p/8/3P4/8/PPP2PPP/R1BQKBNR w KQ - 0 7', '7. Nf3', null],
+      ['qqqqkqqq/8/8/8/8/8/PPPPPPPP/RNBQKBNR w KQ - 0 1', '1. e4', null],
+      ['qqqqkqqq/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1', '1. e4', 'Black'],
+      ['rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/NNNNKNNN w - - 0 1', '1. e4', 'White'],
+      ['rnbqkbnr/pppppppp/8/8/8/P7/PPPPPPPP/RNBQKBNR w KQkq - 0 1', '1. e4', 'White'],
+      ['4k3/8/8/8/8/8/4R3/4K3 w - - 0 1', '1. Kd1', 'Black'],
+      ['4k3/8/8/8/8/8/4P3/4K3 w - - 40000 1', '1. e4', 'number'],
+      ['4k3/8/8/8/8/8/4P3/4K3 w - - 0 100001', '100001. e4', 'number'],
+    ] as const) {
+      const read = () => parseGame(`[SetUp "1"]\n[FEN "${fen}"]\n\n${move} 1-0`)
+      expect(
+        await engineAccepts(join(directory, basename(ENGINE_RELEASE.script.url)), fen),
+        fen,
+      ).toBe(reason === null)
+      if (reason === null) expect(read().startFen).toBe(fen)
+      else {
+        expect(read, fen).toThrow(PgnError)
+        expect(read, fen).toThrow(reason)
+      }
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}, 30_000)
 
 it('链接只认对局平台的 https 地址', () => {
   const url = (site: string) => parseGame(`[Link "${site}"]\n[Result "1-0"]\n\n1. e4 1-0`).url

@@ -21,26 +21,32 @@ import { freshReport, type SavedReport } from './report.ts'
 import { ReportView } from './report-view.tsx'
 import { useReport } from './use-report.ts'
 
-/** 逐盘读，每盘之间让出主线程，手机上页面不卡住 */
+/** 逐盘读，每盘之间让出主线程，手机上页面不卡住。没读成的都是同一个原因时，reason 是它的说明 */
 async function readGames(
   list: readonly { readonly pgn: string; readonly side: ReportGame['side'] | null }[],
   signal: AbortSignal,
-): Promise<{ games: ReportGame[]; skipped: number }> {
+): Promise<{ games: ReportGame[]; skipped: number; reason: string | null }> {
   const games: ReportGame[] = []
   let skipped = 0
+  const reasons = new Set<string | null>()
   for (const { pgn, side } of list.slice(0, REPORT_GAMES)) {
     await new Promise((resolve) => setTimeout(resolve))
     signal.throwIfAborted()
     try {
       const game = side && reportGame(pgn, side)
       if (game) games.push(game)
-      else skipped += 1
+      else {
+        skipped += 1
+        reasons.add(null)
+      }
     } catch (cause) {
       if (!(cause instanceof PgnError)) throw cause
       skipped += 1
+      reasons.add(cause.message)
     }
   }
-  return { games: uniqueGames(games), skipped }
+  const [reason = null, ...others] = reasons
+  return { games: uniqueGames(games), skipped, reason: others.length === 0 ? reason : null }
 }
 
 export default function ReportWorkspace() {
@@ -89,10 +95,10 @@ export default function ReportWorkspace() {
       setLoading(message)
       try {
         const { player, list } = await load(controller.signal)
-        const { games, skipped } = await readGames(list, controller.signal)
+        const { games, skipped, reason } = await readGames(list, controller.signal)
         if (games.length === 0)
           throw new PgnError(
-            'We could not read any finished games here. Check the text and try again.',
+            reason ?? 'We could not read any finished games here. Check the text and try again.',
           )
         setChoosing(false)
         void navigate({
@@ -209,7 +215,7 @@ export default function ReportWorkspace() {
                     void clear()
                   }}
                 >
-                  Clear saved report
+                  Clear all saved data
                 </Button>
               )}
             </>

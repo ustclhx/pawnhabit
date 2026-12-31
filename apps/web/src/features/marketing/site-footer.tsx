@@ -9,6 +9,9 @@ import { site } from './site.ts'
 const footerLink =
   'inline-flex items-center text-muted-foreground text-body hover:text-foreground pointer-coarse:min-h-11'
 
+/** 首发年份。写死：预渲染的页面与浏览器在不同年份各取当前时间，水合会报错 */
+const COPYRIGHT_YEAR = 2026
+
 /**
  * 页脚区块：产品、资源、法律页与开源许可链接，以及独立站声明。
  * floatingEntry：页面右下角有悬浮 AI 入口时，页脚内容盒底部留白，滚到底时页脚内容在入口之上。
@@ -95,7 +98,7 @@ export function SiteFooter({ floatingEntry = false }: { floatingEntry?: boolean 
           !floatingEntry && 'md:pb-8',
         )}
       >
-        {m.marketing_footer_copyright({ year: new Date().getFullYear(), name: site.name })}
+        {m.marketing_footer_copyright({ year: COPYRIGHT_YEAR, name: site.name })}
       </p>
     </footer>
   )

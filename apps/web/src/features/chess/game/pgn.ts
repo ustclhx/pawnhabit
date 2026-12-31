@@ -1,4 +1,4 @@
-import { Chess } from 'chess.js'
+import { Chess, DEFAULT_POSITION } from 'chess.js'
 import { legalMoves } from '../facts/exchange.ts'
 
 export type Side = 'white' | 'black'
@@ -149,6 +149,36 @@ export function sameGame(a: ParsedGame, b: ParsedGame): boolean {
   )
 }
 
+/**
+ * 引擎拒绝的起始局面，返回原因；能算的返回 null。引擎收到这样的局面会直接退出，重试也没用。
+ * 条件照抄引擎源码 position.cpp 的 Position::set，棋规库已经拦下的不再查；起始局面能算，之后的每一步都能算。
+ */
+function refusedStart(fen: string): string | null {
+  if (fen === DEFAULT_POSITION) return null
+  const [board = '', turn, , , half, full] = fen.split(' ')
+  for (const [side, set] of [
+    ['White', 'PNBRQ'],
+    ['Black', 'pnbrq'],
+  ] as const) {
+    const [pawns = 0, knights = 0, bishops = 0, rooks = 0, queens = 0] = [...set].map(
+      (piece) => board.split(piece).length - 1,
+    )
+    // 多出来的子只能由兵升变而来
+    const extra = [knights - 2, bishops - 2, rooks - 2, queens - 1].reduce(
+      (sum, count) => sum + Math.max(0, count),
+      0,
+    )
+    if (pawns + extra > 8) return `${side} has more pieces than a normal game allows`
+  }
+  const chess = new Chess(fen)
+  const [mover, waiting] = turn === 'w' ? (['w', 'b'] as const) : (['b', 'w'] as const)
+  const king = chess.findPiece({ type: 'k', color: waiting })[0]
+  if (king && chess.isAttacked(king, mover))
+    return `${waiting === 'w' ? 'White' : 'Black'} is in check, but it is the other side’s turn`
+  if (Number(half) > 32_767 || Number(full) > 100_000) return 'its move numbers are too high'
+  return null
+}
+
 /** 解析并逐手验证一盘棋谱；不合法时抛 PgnError */
 export function parseGame(input: string): ParsedGame {
   const pgn = input.replace(/\r\n?/g, '\n').trim()
@@ -161,7 +191,12 @@ export function parseGame(input: string): ParsedGame {
   try {
     chess.loadPgn(pgn)
   } catch (error) {
-    const move = /Invalid move in PGN: (\S+)/.exec(error instanceof Error ? error.message : '')?.[1]
+    const message = error instanceof Error ? error.message : ''
+    if (message.startsWith('Invalid FEN'))
+      throw new PgnError(
+        'The starting position in this PGN is not valid. Check its FEN line, or paste a game with the standard starting position.',
+      )
+    const move = /Invalid move in PGN: (\S+)/.exec(message)?.[1]
     throw new PgnError(
       move
         ? `We could not read the move “${move.slice(0, 20)}”. Check the text and try again.`
@@ -177,6 +212,11 @@ export function parseGame(input: string): ParsedGame {
   if (!first) throw new PgnError('This game has no moves.')
   if (headers.Result === '*' && origin(headers).platform)
     throw new PgnError('This game is not finished. Analysis is for finished games only.')
+  const refused = refusedStart(first.before)
+  if (refused)
+    throw new PgnError(
+      `The engine cannot analyze this custom starting position: ${refused}. Paste a game with the standard starting position instead.`,
+    )
 
   const comments = new Map(chess.getComments().map(({ fen, comment }) => [fen, comment]))
   const control = parseTimeControl(headers.TimeControl)

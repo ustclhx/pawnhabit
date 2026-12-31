@@ -6,11 +6,26 @@ import { hydrated, message } from './fixtures.ts'
 // 不带账号的站：公开页不加载横幅脚本，不请求会话、公告等接口，关闭的地址是带站点导航的 404。用 playwright.accountless.config.ts 运行。
 test.skip(templateConfig.auth.enabled, '本站带账号')
 
+/**
+ * 预渲染的页面可能到第二年才被打开：浏览器的年份与时区都和服务端不同时，水合也不能报错。
+ * 渲染时直接取当前时间、本地时区或随机数的组件会在这里失败。
+ */
+test.use({ timezoneId: 'Pacific/Kiritimati' })
+test.beforeEach(async ({ page }) => {
+  const later = new Date()
+  later.setUTCFullYear(later.getUTCFullYear() + 1)
+  await page.clock.setSystemTime(later)
+})
+
 /** 记录页面报错、发往服务端接口的请求和横幅脚本 */
 function watch(page: Page) {
   const errors: string[] = []
   const requests: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
+  // 开发版 React 对属性不一致只写控制台，不抛错
+  page.on('console', (entry) => {
+    if (entry.type() === 'error' && /hydrat/i.test(entry.text())) errors.push(entry.text())
+  })
   page.on('request', (request) => {
     const { pathname } = new URL(request.url())
     if (/^\/(?:api|_serverFn)\/|\/site-banners\./.test(pathname)) requests.push(pathname)
@@ -25,7 +40,18 @@ async function settled(page: Page) {
   await page.waitForLoadState('networkidle')
 }
 
-for (const path of ['/', '/chess-review', '/chess-weakness-report', '/blunder-puzzles', '/pricing'])
+for (const path of [
+  '/',
+  '/chess-review',
+  '/chess-weakness-report',
+  '/blunder-puzzles',
+  '/pricing',
+  '/changelog',
+  '/licenses',
+  '/legal/privacy',
+  '/legal/terms',
+  '/legal/refund',
+])
   test(`${path} 正常打开，不请求账号接口`, async ({ page }) => {
     const { errors, requests } = watch(page)
     const response = await page.goto(path)
