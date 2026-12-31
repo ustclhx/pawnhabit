@@ -63,7 +63,11 @@
   不重复构建、不需要数据库，模板约 30 个地址实测约 5 秒。`e2e-smoke` 跑的是 `vite dev`，没有生产产物，不放在那里。
   Turbo 缓存命中时恢复的 `dist` 不含 `.dev.vars`（刻意不缓存），启动脚本会按 `.dev.vars.example` 在临时目录里补一份。
   `vite preview` 读取 Cloudflare 插件写出的 `.wrangler/deploy/config.json`，因此它在 web 的 build `outputs` 中，缓存命中时一并恢复。
-- `build` 再跑 `pnpm --filter @pawnhabit/web test:front`（只在 `full` 跑）：在同一份构建产物上启动计数、主与前置三个 Worker，
+- `build` 用本站原样的配置构建一次，链接、`test:accountless`、本地演示和 Worker 预算都用这份产物；`test:front` 放在最后，用 `scripts/ci/with-accounts.mjs` 临时打开 `auth.enabled` 再构建一次。
+  本站不带账号时，这样两种构建每次合并前都测到；本站带账号时 `test:accountless` 自动跳过（[不带账号的站](02-project-structure.md#7-不带账号和数据库的站)）。
+- `pnpm --filter @pawnhabit/web test:accountless`（只在 `full` 跑，约 15 秒）：去掉数据库、KV、队列、R2 和全部密钥，启动计数、主与前置三个 Worker，核对站点地图里的每一页都是 200，
+  关闭的地址（含各种写法与请求方法）都是 404，导入接口用假的对局平台应答，日志里没有报错；少了计数绑定时仍拒绝启动。
+- `test:front`（只在 `full` 跑）：在带账号的构建产物上启动计数、主与前置三个 Worker，
   测静态页、跳转、安全头、登录与接口经前置的行为，以及限流逐个、并发都只放行到限额；再测依赖不可用时函数、页面与接口只返回固定错误和通用提示，并按请求编号核对服务端留下了对应的诊断记录（`apps/web/test/front/error-exit.mjs`）。它用 Docker 起一个临时 `postgres:17` 容器，数据库、密钥与模型都是临时的，不连外部服务，
   结束时等三个 Worker 的进程全部退出、端口释放，否则失败。
   放进容器里跑时给容器加 `--init`：Node 作 1 号进程不回收已结束的孙进程，等待退出会超时。
@@ -159,6 +163,7 @@
 | --- | --- | --- | --- |
 | `playwright.config.ts`（默认，离线） | 否 | `e2e-full` 全量（分 3 片并行）；`e2e-multi-tenant` 开启多空间后跑 workspace、app-shell、account-switch（两者定义在可复用的 `e2e-full.yml`、`e2e-multi-tenant.yml`） | `production` project 在 `deploy-production`（`v*` tag）；带预发的仓库另有 `staging` project 在 `deploy-staging` |
 | `playwright.smoke.config.ts` | `e2e-smoke`（只在合并前整套检查与 main 全量） | 否 | — |
+| `playwright.accountless.config.ts` | `e2e-smoke` 的一步；本站带账号时跳过 | 否 | 改根布局、公开页的数据读取或 404 页时本地先跑 |
 | `playwright.subject-chat.config.ts` | 否 | `e2e-full` 中 other configs job 的一步 | — |
 | `playwright.disconnect.config.ts` | 否 | `e2e-full` 中 other configs job 的一步 | 改对话流式输出、断连或 hold 回收时本地先跑 |
 | `playwright.agents.config.ts` | 否 | `e2e-full` 中 other configs job 的一步；插件解析结果中没有 agents 时跳过 | 改 agents 插件或升级其 SDK 时本地先跑 |
@@ -244,5 +249,6 @@
   - 每次发布在改动任何东西之前运行 `check-rollback.mjs`（带预发的项目，预发也一样）：只读查询数据库已应用的迁移，判断目标提交能不能配合。它不读健康接口（[生产发布 runbook](runbooks/production-neon.md)「回滚」）。
   - 推送标签时 GitHub 运行的是标签所指提交里的工作流。`check-release.mjs` 从 main 运行，发现那份 `deploy-production.yml` 与 main 不同就停下，`testing` 与 `hotfix` 都不能绕过；旧提交从 main 手动运行并填写标签。改了 `deploy-production.yml` 之后，之前的提交都要这样发布。
   - `deploy-production.yml` 手动运行时填标签：先在 main 的检出里解析成提交，之后核对与部署都用解析结果。
+- 不带账号的站（`auth.enabled: false`）没有数据库和 jobs，不走 `deploy-production.yml`，由维护者在本机运行 `scripts/deploy/manual-production.project.mjs`：同一套脚本、同一个先后，只少迁移与 jobs，同样只发 main 上 CI 成功的提交（[步骤](02-project-structure.md#7-不带账号和数据库的站)）。
 - 自托管的镜像由 `selfhost-publish.yml` 手动发布：填完整的 40 位提交号，先验证它在 main 历史里、main 的 CI 已成功，再检出。
 - 合并后核对 main 的 CI 与部署、发布流水线的结论。

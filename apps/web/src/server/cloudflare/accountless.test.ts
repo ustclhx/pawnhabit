@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { publicReadFunctionId } from '../../scripts/public-read-function-ids.ts'
-import { ACCOUNTLESS_READ_FUNCTIONS, PUBLIC_READ_FUNCTIONS } from './public-read-functions.ts'
+import { publicReadFunctionId } from '../../../scripts/public-read-function-ids.ts'
+import { ACCOUNTLESS_READ_FUNCTIONS, PUBLIC_READ_FUNCTIONS } from '../public-read-functions.ts'
 
 const mocks = vi.hoisted(() => ({ start: vi.fn(), admin: vi.fn() }))
 vi.mock('@tanstack/react-start/server', async (original) => ({
@@ -13,20 +13,20 @@ vi.mock('@pawnhabit/platform/cloudflare', () => ({
   createCloudflareBackgroundTasks: () => ({ waitUntil: vi.fn() }),
   createCloudflareRateLimiter: () => ({ limit: vi.fn() }),
 }))
-vi.mock('./cloudflare/sentry.ts', async (original) => ({
-  ...(await original<typeof import('./cloudflare/sentry.ts')>()),
+vi.mock('./sentry.ts', async (original) => ({
+  ...(await original<typeof import('./sentry.ts')>()),
   instrumentWeb: (handler: unknown) => handler,
 }))
-vi.mock('./template-config.ts', async (original) => {
-  const { templateConfig } = await original<typeof import('./template-config.ts')>()
+vi.mock('../template-config.ts', async (original) => {
+  const { templateConfig } = await original<typeof import('../template-config.ts')>()
   return {
     templateConfig: { ...templateConfig, auth: { ...templateConfig.auth, enabled: false } },
   }
 })
 
-import worker from '../server.ts'
-import { CLOSED_ROUTES, PUBLIC_ROUTES } from './accountless-routes.project.ts'
-import { getWebRuntime } from './runtime.ts'
+import worker from '../../server.ts'
+import { CLOSED_ROUTES, PUBLIC_ROUTES } from '../accountless-routes.project.ts'
+import { getWebRuntime } from '../runtime.ts'
 
 vi.setConfig({ testTimeout: 20_000 })
 
@@ -63,7 +63,7 @@ describe('路由归类', () => {
 
   it('每条路由都在开放或关闭清单里，且只在一份里', () => {
     // 只读生成的路由表文字：不加载各页面的代码
-    const table = readFileSync(new URL('../routeTree.gen.ts', import.meta.url), 'utf8').match(
+    const table = readFileSync(new URL('../../routeTree.gen.ts', import.meta.url), 'utf8').match(
       /interface FileRoutesByFullPath \{([^}]+)\}/,
     )?.[1]
     const routes = [...(table ?? '').matchAll(/^ {2}'([^']+)':/gm)].map(([, path = '']) =>

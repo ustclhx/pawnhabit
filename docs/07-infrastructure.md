@@ -4,6 +4,8 @@
 
 新站在准备任何新环境之前，先按[新站上线卡点](runbooks/launch-gate.md)完成本地 Demo 验收；该清单同时是上线前的核对表。
 
+不带账号的站（`auth.enabled: false`）只需要前置、主、计数三个 Worker 和域名，准备和发布见 [02 §7](02-project-structure.md#7-不带账号和数据库的站)；本节其余内容针对带账号的站。
+
 Cloudflare 项目创建自身的 Postgres、Hyperdrive、KV、Queues、R2 与域名资源；自托管项目从同 SHA 镜像与 release bundle 初始化空白主机。开发使用隔离本地数据库，上线前完成权限、备份恢复、健康与支付配置验收，资源和凭据以本项目 `PROJECT_SETUP.md` 为准。
 
 ### 部署资源自动解析（Cloudflare）

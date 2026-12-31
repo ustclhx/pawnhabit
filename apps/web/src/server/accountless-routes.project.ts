@@ -1,6 +1,6 @@
 /**
  * 不带账号的站（template.config.ts 的 `auth.enabled: false`）每条路由归哪一类。本文件归项目所有，template-sync 不覆盖。
- * 新增路由时在这里加一行，否则线上是 404，accountless.test.ts 也会失败：
+ * 新增路由时在这里加一行，否则线上是 404，cloudflare/accountless.test.ts 也会失败：
  * - 不登录、不读数据库就能用的，加到 PUBLIC_ROUTES；
  * - 要登录或要读数据库的，加到 CLOSED_ROUTES。
  * `auth.enabled: true` 时两份清单都不起作用。

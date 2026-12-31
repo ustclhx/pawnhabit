@@ -381,3 +381,31 @@ docker compose -f infra/local/docker-compose.yml exec -T postgres psql -v ON_ERR
 WebAssembly 在 `script-src` 加 `'wasm-unsafe-eval'`，不要用范围更大的 `'unsafe-eval'`；用 `blob:` 地址创建 Worker 时加一条 `worker-src 'self' blob:`，同源脚本文件的 Worker 不用改。
 只加用到的那一项，并同步 `security-headers.test.ts`。依据：[script-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src)、
 [worker-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/worker-src)（2026-12-30 核对）。
+
+## 7. 不带账号和数据库的站
+
+`template.config.ts` 的 `auth.enabled` 决定站点带不带账号，默认 `true`。设为 `false` 时：
+
+- 正式部署只有前置、主 Worker 和计数 Worker，不需要 Postgres、Hyperdrive、KV、R2、队列、jobs 和登录密钥。
+- 只开放 `apps/web/src/server/accountless-routes.project.ts` 的 `PUBLIC_ROUTES`；登录、账号、工作区、后台及它们的接口一律 404。新增路由要在这个文件里归类，漏了时单元测试会指出是哪条。
+- `/api/health` 返回 200 和 `db.status: "disabled"`。
+- 计费、积分、AI、插件等依赖账号或数据库的功能要一起关掉，没关时类型检查和构建会报错并列出全部冲突项。
+- 账号代码与测试都保留：本地端到端测试在开发服务器里打开账号（`apps/web/e2e/accounts-fixture.ts`），合并前还会用打开账号的正式构建跑一遍（[CI](ci.md#3-任务拆分与缓存)）。
+
+它与[本地演示](#6-不接数据库的本地演示)不同：演示不能上线，这是正式构建。缺绑定不会自动变成不带账号；带账号的站少了数据库等绑定照旧拒绝启动。
+不支持自托管：自托管的镜像和发布流程需要数据库与登录，不要用它们发布不带账号的站。
+
+**发布与退回**（Cloudflare）：在干净的工作区里，把 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID` 放进环境变量，`gh` 已登录，然后运行：
+
+```sh
+node scripts/deploy/manual-production.project.mjs                   # 发布当前提交
+node scripts/deploy/manual-production.project.mjs --commit <提交>    # 发布或退回到指定提交
+```
+
+脚本只发布已在 `origin/main` 上、且 main 的 CI 已成功的提交，没有绕过参数；目标提交或线上的站带账号时拒绝运行。任一步失败就停下，并写明线上可能处在什么状态。`deploy-production.yml` 要连生产数据库，只用于带账号的站。
+
+**以后加账号**，网址都不变：
+
+1. `auth.enabled` 改为 `true`，按需打开登录方式。
+2. `apps/web/wrangler.jsonc` 的生产段补回 R2、KV、Hyperdrive、队列绑定与 `R2_*` 变量，`placement` 填数据库所在地区。少补一项 `pnpm check` 会报错。
+3. 按 [07 基础设施 §0](07-infrastructure.md#0-部署准备) 准备数据库、队列和密钥，之后都从 `deploy-production.yml` 发布。

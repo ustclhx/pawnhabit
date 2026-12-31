@@ -161,10 +161,10 @@ jobs:
       - name: Check internal link graph
         if: needs.changes.outputs.mode == 'full'
         run: pnpm --filter @pawnhabit/web check:links
-      # 前置与主 Worker 的行为（docs/ci.md §3）：复用上面的生产构建产物，用 Docker 起一次性 Postgres，不连外部服务
-      - name: Test front and main Workers on the build
+      # 不带账号的站（docs/ci.md §3）：复用上面的产物，只给线上真正有的绑定，逐个地址核对状态码；本站带账号时自动跳过
+      - name: Test the build without accounts or a database
         if: needs.changes.outputs.mode == 'full'
-        run: pnpm --filter @pawnhabit/web test:front
+        run: pnpm --filter @pawnhabit/web test:accountless
       # 本地演示的真实产物（docs/ci.md §3）：单独构建一份，核对 Wrangler 发布不出去、没有启动条件不运行、不读环境文件
       - name: Test that the local demo cannot be published
         if: needs.changes.outputs.mode == 'full'
@@ -183,6 +183,13 @@ jobs:
           path: test-results/worker-budget/*.cpuprofile
           retention-days: 7
           if-no-files-found: ignore
+      # 前置与主 Worker 的行为（docs/ci.md §3）：在打开账号的正式构建上测，用 Docker 起一次性 Postgres，不连外部服务。
+      # 会覆盖上面的产物，所以放在最后；本站自己带账号时配置不变，只多构建一次
+      - name: Test front and main Workers with accounts enabled
+        if: needs.changes.outputs.mode == 'full'
+        run: >-
+          node scripts/ci/with-accounts.mjs
+          sh -c 'pnpm --filter @pawnhabit/web build && pnpm --filter @pawnhabit/web test:front'
 
   # pnpm test 拆成两个 job：web 的 vitest 最慢，且它与 jobs 共享 jobs.lastCronAt 键而在同一库中串行；
   # 各用独立的临时 Postgres 后可以并行。两个 job 合起来仍是 turbo run test 的全部任务。
@@ -397,6 +404,9 @@ jobs:
           database: pawnhabit_ci_e2e
       - name: Run local e2e smoke
         run: pnpm --filter @pawnhabit/web test:e2e:smoke
+      # 不带账号的站（docs/ci.md §3）：开发服务器用本站原样的配置，公开页不请求账号接口，关闭的地址是 404
+      - name: Run e2e without accounts
+        run: pnpm --filter @pawnhabit/web test:e2e:accountless
       # 只上传 HTML report；冒烟配置禁用 trace、video 和 screenshot，不上传服务器日志。
       - uses: actions/upload-artifact@v6
         if: failure()

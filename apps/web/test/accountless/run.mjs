@@ -1,0 +1,167 @@
+// 不带账号的站（template.config.ts 的 auth.enabled: false）：在构建产物上只给线上真正有的绑定，逐个地址核对。
+// 先 `pnpm build`，再 `pnpm --filter @pawnhabit/web test:accountless`。没有数据库、KV、队列、R2 和任何密钥，不连外部服务。
+import assert from 'node:assert/strict'
+import { cpSync, existsSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import templateConfig from '../../../../template.config.ts'
+import {
+  freePort,
+  HYPERDRIVE,
+  localConfig,
+  localDirectory,
+  startLocalSite,
+  startWorker,
+} from '../../scripts/local-site.ts'
+import { CLOSED_ROUTES } from '../../src/server/accountless-routes.project.ts'
+
+if (templateConfig.auth.enabled) {
+  console.log('[test:accountless] 本站带账号，跳过')
+  process.exit(0)
+}
+const web = fileURLToPath(new URL('../../', import.meta.url))
+if (!existsSync(join(web, 'dist/front/wrangler.json')))
+  throw new Error('缺少构建产物，请先运行 pnpm build')
+// 本机设置的数据库连接不能混进来
+for (const name of ['HYPERDRIVE', 'HYPERDRIVE_CACHED']) delete process.env[HYPERDRIVE + name]
+process.env.TMPDIR = localDirectory()
+
+const KEY = '0123456789abcdef0123456789abcdef'
+/** 线上主 Worker 只有这些：静态文件、计数、版本号和地址。生产配置多绑一项时 check-wrangler-envs.mjs 会报错 */
+function bare(config) {
+  for (const key of [
+    'kv_namespaces',
+    'hyperdrive',
+    'queues',
+    'r2_buckets',
+    'workflows',
+    'triggers',
+  ])
+    delete config[key]
+  config.vars = {
+    APP_URL: config.vars.APP_URL,
+    SENTRY_ENVIRONMENT: 'production',
+    INDEXNOW_KEY: KEY,
+  }
+}
+
+let log = ''
+const site = await startLocalSite({
+  devVars: '',
+  database: '',
+  prepareMain(config, directory) {
+    bare(config)
+    const copy = join(directory, 'worker')
+    cpSync(join(web, 'dist/server'), copy, { recursive: true })
+    cpSync(join(web, 'test/accountless/entry.js'), join(copy, 'accountless-entry.js'))
+    config.main = join(copy, 'accountless-entry.js')
+  },
+  onMainLog: (text) => {
+    log += text
+  },
+})
+
+const problems = []
+const request = async (path, init = {}) => {
+  const response = await fetch(site.url + path, { redirect: 'manual', ...init })
+  return { status: response.status, headers: response.headers, body: await response.text() }
+}
+const expectStatus = async (path, expected, init) => {
+  const result = await request(path, init)
+  if (result.status !== expected)
+    problems.push(
+      `${init?.method ?? 'GET'} ${path}（accept: ${init?.headers?.accept ?? '默认'}）返回 ${result.status}，应为 ${expected}`,
+    )
+  return result
+}
+const HTML = { headers: { accept: 'text/html' } }
+
+// 公开地址：站点地图里的每一页都要能打开
+const sitemap = await expectStatus('/sitemap.xml', 200)
+const listed = [...sitemap.body.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
+  ([, url]) => new URL(url).pathname,
+)
+const open = new Set([
+  '/',
+  '/chess-review',
+  '/chess-weakness-report',
+  '/blunder-puzzles',
+  '/pricing',
+  '/licenses',
+  ...listed,
+])
+for (const path of open) {
+  const { body } = await expectStatus(path, 200, HTML)
+  if (/href="\/(?:login|register|app|account|admin)\b/.test(body))
+    problems.push(`${path} 里有指向登录或应用区的链接`)
+}
+for (const path of ['/robots.txt', '/llms.txt', '/indexnow.txt']) await expectStatus(path, 200)
+assert.equal((await expectStatus(`/${KEY}.txt`, 200)).body.trim(), KEY, 'IndexNow 密钥文件')
+
+const health = await expectStatus('/api/health', 200)
+const status = JSON.parse(health.body)
+assert.equal(status.status, 'ok')
+assert.deepEqual(status.db, { status: 'disabled' })
+assert.ok(status.version && status.front?.version, '健康接口要有主程序与前置的版本')
+
+const imported = await expectStatus('/api/chess/import?platform=lichess&username=Tester', 200)
+assert.equal(JSON.parse(imported.body).games.length, 1, '导入接口没有返回对局')
+await expectStatus('/api/chess/import?platform=lichess&username=!', 400)
+
+// 关闭的地址：每个前缀连同下级、各种写法与请求方法都是 404，不露出应用界面
+const closed = CLOSED_ROUTES.flatMap((path) => [path, `${path}/x`])
+const variants = [
+  '/LOGIN',
+  '/%6Cogin',
+  '/login/',
+  '/App/',
+  '/admin/export/users.csv',
+  '/not-a-page',
+]
+for (const path of [...closed, ...variants]) {
+  // 末尾斜杠可能先跳到规范地址，跳转后也要是 404
+  const page = await fetch(site.url + path, HTML)
+  await page.body?.cancel()
+  if (page.status !== 404) problems.push(`GET ${path} 返回 ${page.status}，应为 404`)
+  for (const init of [
+    { headers: { accept: 'application/json' } },
+    { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
+  ]) {
+    const response = await fetch(site.url + path, init)
+    await response.body?.cancel()
+    if (response.status !== 404)
+      problems.push(`${init.method ?? 'GET'} ${path} 返回 ${response.status}，应为 404`)
+  }
+}
+const missing = await request('/app', HTML)
+assert.match(missing.body, /<a[^>]*href="\/"/, '404 页没有回首页的链接')
+assert.ok(!missing.body.includes('href="/app"'), '404 页指向应用区')
+for (const id of ['a'.repeat(64), 'x']) await expectStatus(`/_serverFn/${id}`, 404)
+
+assert.deepEqual(problems, [], problems.join('\n'))
+const failures = log
+  .split('\n')
+  .filter((line) => /"level":"error"|unexpected fetch|Uncaught/.test(line))
+assert.deepEqual(failures, [], `主程序日志里有报错：\n${failures.join('\n')}`)
+console.log(
+  `[test:accountless] ${open.size} 个公开页、${closed.length + variants.length} 个关闭地址符合预期`,
+)
+
+// 少了计数绑定仍拒绝启动；此时动态地址都是 500，用静态文件判断就绪
+const directory = localDirectory()
+const config = localConfig('server', directory, (value) => {
+  bare(value)
+  delete value.durable_objects
+})
+writeFileSync(join(directory, 'server/.dev.vars'), '')
+const broken = await startWorker({
+  config,
+  directory,
+  port: await freePort(),
+  ready: `/assets/${readdirSync(join(web, 'dist/client/assets')).find((name) => name.endsWith('.js'))}`,
+})
+const refused = await fetch(`${broken.url}/api/health`)
+assert.equal(refused.status, 500, '缺 RATE_LIMITER 时应拒绝启动')
+await Promise.all([broken.stop(), site.stop()])
+console.log('[test:accountless] 缺计数绑定时拒绝启动')
+process.exit(0)

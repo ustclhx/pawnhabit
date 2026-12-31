@@ -9,6 +9,8 @@ description: 为本 SaaS 模板准备或部署 Cloudflare 环境，检查 Worker
 
 本机可能另装有 Cloudflare / Neon 官方 skill 或 MCP，它们只作命令语法与平台能力参考；与本技能或所引 runbook 冲突时以本技能为准：先只读预检、写入前确认动作清单，不经 Cloudflare / Neon 的 API 类 MCP 写入资源，写操作使用仓库内 wrangler 与 runbook 命令。
 
+先看 `template.config.ts` 的 `auth.enabled`：为 `false` 时站点没有数据库和 jobs，不用下面的步骤，按 `docs/02-project-structure.md` §7 用本机发布脚本发布或退回。
+
 ## 1. 只读预检
 
 新站首次部署：准备新环境之前，先按 [docs/runbooks/launch-gate.md](../../../docs/runbooks/launch-gate.md) 确认本地 Demo 已验收，再往下做。

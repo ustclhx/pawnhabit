@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import templateConfig from '../../../../template.config.ts'
 import appConfig from '../../vite.config.ts'
+import { accountsFixture } from '../accounts-fixture.ts'
 import { refuseRemote } from '../local-only.ts'
 
 const localPath = (path: string) => fileURLToPath(new URL(path, import.meta.url))
@@ -48,7 +49,7 @@ export default defineConfig(async (env) => {
   const config = typeof appConfig === 'function' ? await appConfig(env) : await appConfig
   return {
     ...config,
-    plugins: [fixtures, ...(config.plugins ?? [])],
+    plugins: [accountsFixture(), fixtures, ...(config.plugins ?? [])],
     environments: {
       ssr: {
         // 首次整页刷新前预打包惰性依赖，避免 workerd 在 SSR 过程中重启。

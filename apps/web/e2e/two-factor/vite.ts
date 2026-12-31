@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig, normalizePath, type Plugin } from 'vite'
 import appConfig from '../../vite.config.ts'
+import { accountsFixture } from '../accounts-fixture.ts'
 import { refuseRemote } from '../local-only.ts'
 import { siteverifyFixture } from '../siteverify-fixture.ts'
 
@@ -28,5 +29,8 @@ export default defineConfig(async (env) => {
   if (env.command !== 'serve' || process.env.CLOUDFLARE_ENV)
     throw new Error('Two-factor e2e only supports local vite dev')
   const config = typeof appConfig === 'function' ? await appConfig(env) : await appConfig
-  return { ...config, plugins: [enableTwoFactor, siteverifyFixture(), ...(config.plugins ?? [])] }
+  return {
+    ...config,
+    plugins: [accountsFixture(), enableTwoFactor, siteverifyFixture(), ...(config.plugins ?? [])],
+  }
 })
