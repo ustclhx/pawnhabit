@@ -91,8 +91,10 @@ jobs:
         env:
           MIGRATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
+          # 首次推送和手动运行没有基准提交，分不出哪些迁移是新增的
           if [ -z "$MIGRATION_BASE" ] || [[ "$MIGRATION_BASE" =~ ^0+$ ]]; then
-            MIGRATION_BASE=$(git hash-object -t tree /dev/null)
+            echo "没有基准提交，跳过"
+            exit 0
           fi
           node scripts/production/lint-migrations.mjs "$MIGRATION_BASE"
       # lockfile 必须已去重，且 drizzle-orm / react 只有一个实例（scripts/check-singletons.mjs 说明了原因）
