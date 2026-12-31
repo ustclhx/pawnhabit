@@ -17,7 +17,6 @@ import { parseArgs } from 'node:util'
 import { parse } from 'parse5'
 import { inspectPricingHtml } from '../../../scripts/deploy/pricing-html.mjs'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
-import { hasNoindexMeta } from '../../../scripts/production/submit-indexnow.mjs'
 import {
   localePath,
   prefixLocale,
@@ -348,11 +347,18 @@ function statusProblem({ status, headers }) {
   return `返回 ${status}，应为 200${mitigated ? `；像是被 Cloudflare 拦下的，关掉 Bot Fight Mode、AI Labyrinth，核对 WAF 规则，并${CLOUDFLARE_FIX}` : ''}`
 }
 
+/** 页面里有没有写着 noindex 的 robots 标签 */
+const hasNoindexTag = (node) =>
+  (node.tagName === 'meta' &&
+    /^robots$/i.test(attribute(node, 'name') ?? '') &&
+    /\bnoindex\b/i.test(attribute(node, 'content') ?? '')) ||
+  (node.childNodes ?? []).some(hasNoindexTag)
+
 /** 响应头与页面标签是否都和整站收录开关一致 */
 function indexingProblems({ headers, body }, indexable) {
   const marks = [
     ['响应头 X-Robots-Tag', /\bnoindex\b/i.test(headers.get('x-robots-tag') ?? '')],
-    ['页面的 robots 标签', hasNoindexMeta(body)],
+    ['页面的 robots 标签', hasNoindexTag(parse(body))],
   ]
   return marks.flatMap(([name, noindex]) =>
     noindex !== indexable
