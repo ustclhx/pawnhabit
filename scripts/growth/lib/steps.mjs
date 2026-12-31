@@ -42,6 +42,12 @@ export function worstStatus(statuses) {
 
 export const notApplicable = (summary) => ({ status: STATUS.na, summary })
 
+/** 整站不收录时不向搜索引擎提交网址；三个提交步骤（gsc、bing、indexnow）共用 */
+export const notIndexable = (ctx) =>
+  ctx.targets.indexable === false
+    ? notApplicable('整站收录开关 SITE_INDEXABLE 为 false，放开收录后再提交')
+    : undefined
+
 export class ArgumentError extends Error {
   constructor(message) {
     super(message)

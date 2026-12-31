@@ -10,7 +10,7 @@ import {
   fallbackSourceLocale,
   localizedPath,
   pageHead,
-  privateMeta,
+  robotsMeta,
   sameSiteLocales,
 } from './metadata.ts'
 import { publicPages } from './pages.ts'
@@ -130,7 +130,8 @@ describe('公开页面 SEO（4.1–4.3）', () => {
     }
   })
 
-  it('私有路径禁止索引，公开页面保持可索引', () => {
+  it('私有路径总是禁止索引，公开页面随整站收录开关', () => {
+    const noindex = [{ name: 'robots', content: 'noindex, nofollow' }]
     for (const path of [
       '/app',
       '/app/me/chat',
@@ -140,7 +141,8 @@ describe('公开页面 SEO（4.1–4.3）', () => {
       '/login',
       '/verify-email',
     ]) {
-      expect(privateMeta(path)).toContainEqual({ name: 'robots', content: 'noindex, nofollow' })
+      for (const siteIndexable of [true, false])
+        expect(robotsMeta(path, siteIndexable)).toEqual(noindex)
     }
     for (const path of [
       '/',
@@ -149,8 +151,10 @@ describe('公开页面 SEO（4.1–4.3）', () => {
       '/legal/terms',
       '/docs/guide',
       '/login-tips',
-    ])
-      expect(privateMeta(path)).toEqual([])
+    ]) {
+      expect(robotsMeta(path, true)).toEqual([])
+      expect(robotsMeta(path, false)).toEqual(noindex)
+    }
   })
 
   it('私有路径写法正确；Disallow 按开头匹配，没有把公开页一起禁掉', () => {

@@ -74,4 +74,10 @@ export function geoPlan(input: {
   }
   readonly projectFacts: GeoFacts
 }): GeoPlan
-export function checkGeo(plan: GeoPlan & { readonly fetchImpl?: typeof fetch }): Promise<string[]>
+export function checkGeo(
+  plan: GeoPlan & {
+    /** 整站收录开关，默认取本仓库的值 */
+    readonly indexable?: boolean
+    readonly fetchImpl?: typeof fetch
+  },
+): Promise<string[]>

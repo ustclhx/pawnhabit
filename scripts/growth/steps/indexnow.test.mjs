@@ -34,6 +34,23 @@ describe('indexnow 步骤（add-growth-autoprovision 4.5）', () => {
     assert.equal(result.code, 0)
   })
 
+  it('整站不收录时三个提交步骤都不适用，不发请求；放开后照常', async () => {
+    for (const id of ['gsc', 'bing', 'indexnow']) {
+      const sites = fakeSites()
+      const argv = ['--env', 'production', '--only', id, '--apply']
+      const options = { fetch: sites.fetch, env: { INDEXNOW_KEY: KEY } }
+      const closed = await runProvision(argv, { ...options, indexable: false })
+      assert.match(
+        closed.out,
+        new RegExp(`（${id}）：不适用，整站收录开关 SITE_INDEXABLE 为 false`),
+      )
+      assert.equal(sites.calls.length, 0)
+      assert.equal(closed.code, 0)
+      const open = await runProvision(argv, { ...options, indexable: true })
+      assert.doesNotMatch(open.out, /SITE_INDEXABLE/)
+    }
+  })
+
   it('计划模式只列出将提交的站点，不发送', async () => {
     const sites = fakeSites()
     const result = await runProvision(['--env', 'production', '--only', 'indexnow'], {

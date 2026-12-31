@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { INDEXNOW_KEY_RULE, indexNowKey } from '../../packages/config/src/indexnow.ts'
 import { lastmodChanged, validLastmod } from '../../packages/shared/src/lastmod.ts'
 import { isMain } from '../lib/is-main.mjs'
+import { siteIndexable } from '../lib/site-indexable.mjs'
 import { LEGACY, NAMED } from './html-entities.mjs'
 
 /**
@@ -530,7 +531,12 @@ export async function submitChanged({
  */
 async function main([command, ...args]) {
   const key = indexNowKey(process.env)
-  if (command === 'full') return submitIndexNow({ baseUrl: args[0], key })
+  if (command === 'full') {
+    // changed 逐页看线上的 noindex，已经不会提交；全量不逐页看，按整站开关拦下
+    if (siteIndexable() === false)
+      return console.error('indexnow: SITE_INDEXABLE is false, the site is not indexable, skipped')
+    return submitIndexNow({ baseUrl: args[0], key })
+  }
   const [file, ...baseUrls] = args
   if (command === 'snapshot') {
     if (!key) return console.error(`indexnow: ${NO_KEY}, snapshot skipped`)

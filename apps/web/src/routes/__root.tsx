@@ -8,7 +8,7 @@ import {
 import { RootError, RootNotFound } from '../features/app-shell/root-fallbacks.project.tsx'
 import { SiteBannersLoader } from '../features/app-shell/site-banners-loader.tsx'
 import { getDocumentLang } from '../features/i18n/document-lang.isomorphic.ts'
-import { privateMeta } from '../features/seo/metadata.ts'
+import { robotsMeta } from '../features/seo/metadata.ts'
 import { getSeoOrigin } from '../features/seo/origin.functions.ts'
 import { getHtmlAttributes } from '../features/theme/html-attributes.isomorphic.ts'
 import { RootDocument } from '../features/theme/root-document.tsx'
@@ -33,7 +33,7 @@ export const Route = createRootRoute({
       { charSet: 'utf-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1' },
       { title: 'PawnHabit' },
-      ...privateMeta(matches.at(-1)?.pathname ?? '/'),
+      ...robotsMeta(matches.at(-1)?.pathname ?? '/'),
     ],
     // 全局样式（Tailwind + @pawnhabit/ui 主题），SSR 输出的 <head> 中直接引用，避免首屏无样式闪烁
     links: [

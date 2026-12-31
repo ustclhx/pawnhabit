@@ -3,11 +3,13 @@ import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { isMain } from '../lib/is-main.mjs'
+import { siteIndexable } from '../lib/site-indexable.mjs'
 import {
   parseJsonc,
   parsePlausibleSites,
   resolvePlausibleSite,
 } from '../production/check-wrangler-envs.mjs'
+import { hasNoindexMeta } from '../production/submit-indexnow.mjs'
 
 /**
  * 发布门禁（docs/analytics.md §门禁）：公开 SEO / 站点地图 / canonical / 分析脚本
@@ -31,6 +33,7 @@ export function expectedFromWrangler(environment, root = repoRoot) {
   // pvuv 是附加统计，不随漏斗工具的选择变化，只随 features.analytics = false 关闭（add-growth-autoprovision 决策 7）。
   const pvuv = analytics !== 'false'
   return {
+    indexable: siteIndexable(root),
     marketing: !/marketing:\s*\{\s*enabled:\s*false/.test(template),
     appUrl: vars.APP_URL,
     plausibleDomain: plausible ? (vars.PLAUSIBLE_DOMAIN ?? '') : '',
@@ -149,6 +152,8 @@ export async function checkSiteIsolation({
   pvuvSite = '',
   pvuvSites = '',
   marketing = true,
+  // 整站收录开关（features/seo/indexing.project.ts）；undefined 表示那一版没有开关，不核对
+  indexable,
   fetchImpl = fetch,
   write = console.error,
   retryDelayMs = 3_000,
@@ -168,10 +173,10 @@ export async function checkSiteIsolation({
       try {
         const signal = AbortSignal.timeout(Math.min(20_000, left))
         const response = await fetchImpl(url, { redirect: 'manual', signal })
-        const { status } = response
-        if (text && status === 200) return { status, text: await response.text() }
+        const { status, headers } = response
+        if (text && status === 200) return { status, headers, text: await response.text() }
         response.body?.cancel().catch(() => {})
-        return { status, text: '' }
+        return { status, headers, text: '' }
       } catch {
         if (attempt >= 3 || performance.now() + retryDelayMs > until)
           return { status: 599, text: '' }
@@ -229,6 +234,20 @@ export async function checkSiteIsolation({
   if (home.status !== 200) problems.push(`${entry}: status ${home.status}`)
   else {
     const html = inspectHtml(home.text)
+    // 登录页不论开关都不收录，只在有公开首页时核对
+    if (marketing && indexable !== undefined) {
+      const marks = {
+        'X-Robots-Tag header': /\bnoindex\b/i.test(home.headers.get('x-robots-tag') ?? ''),
+        'robots meta': hasNoindexMeta(home.text),
+      }
+      for (const [mark, noindex] of Object.entries(marks))
+        if (noindex === indexable)
+          problems.push(
+            indexable
+              ? `/: ${mark} says noindex but SITE_INDEXABLE is true`
+              : `/: ${mark} is missing noindex while SITE_INDEXABLE is false`,
+          )
+    }
     if (marketing && !html.canonical) problems.push('/: canonical missing')
     for (const url of html.urls) own('/ head', url)
     for (const icon of html.icons) {

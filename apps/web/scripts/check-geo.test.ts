@@ -435,12 +435,15 @@ describe('checkGeo', () => {
       const agent = new Headers(init.headers).get('user-agent') ?? ''
       return pages[new URL(url).pathname]?.(agent) ?? new Response('', { status: 404 })
     }) as unknown as typeof fetch
-  const plan = geoPlan({
-    baseUrl: origin,
-    required: ['/=Tool', '/pricing=$19'],
-    config,
-    projectFacts: {},
-  })
+  const plan = {
+    ...geoPlan({
+      baseUrl: origin,
+      required: ['/=Tool', '/pricing=$19'],
+      config,
+      projectFacts: {},
+    }),
+    indexable: true,
+  }
   const pages = {
     // 按上面固定的两种语言写：robots() 跟着项目自己的语言设置，只有一种语言的项目对不上
     '/robots.txt': () =>
@@ -455,6 +458,31 @@ describe('checkGeo', () => {
     expect(await checkGeo({ ...plan, fetchImpl: site(pages) })).toEqual([])
     expect(await checkGeo({ ...plan, facts: {}, fetchImpl: site(pages) })).toEqual([
       expect.stringContaining('没有登记必含文字'),
+    ])
+  })
+
+  it('收录标记与整站开关一致才通过，响应头与页面标签分开核对', async () => {
+    const marked = (header: boolean, meta: boolean) => (body: string) =>
+      new Response(meta ? `<meta name="robots" content="noindex, nofollow">${body}` : body, {
+        headers: header ? { 'x-robots-tag': 'noindex, nofollow' } : {},
+      })
+    const check = (indexable: boolean, page: (body: string) => Response) =>
+      checkGeo({
+        ...plan,
+        indexable,
+        fetchImpl: site({
+          ...pages,
+          '/': () => page(html('')),
+          '/pricing': () => page(html('<p>$19</p>', offer)),
+        }),
+      })
+    expect(await check(false, marked(true, true))).toEqual([])
+    expect(await check(true, marked(false, false))).toEqual([])
+    expect(await check(true, marked(true, true))).toHaveLength(4)
+    expect(await check(false, marked(false, false))).toHaveLength(4)
+    expect(await check(false, marked(true, false))).toEqual([
+      expect.stringMatching(/^\/：整站不收录，页面的 robots 标签/),
+      expect.stringMatching(/^\/pricing：整站不收录，页面的 robots 标签/),
     ])
   })
 

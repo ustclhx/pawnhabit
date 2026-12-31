@@ -5,7 +5,7 @@ import { analyzeLinkGraph, resolveLinkingConfig } from '../../../scripts/check-l
 import { templateConfig } from '../../server/template-config.ts'
 import { llmsTxt, robots, sitemap } from './crawlers.ts'
 import { assertSeoPages, validateSeoPages } from './linking.ts'
-import { localizedPath, privateMeta, type SeoPage } from './metadata.ts'
+import { localizedPath, robotsMeta, type SeoPage } from './metadata.ts'
 import { isPrivateRoute, localizedPrivatePaths, privatePathConflict } from './private-paths.ts'
 
 // 项目清单默认为空：真正登记一条，才测得到它流进每一处
@@ -76,7 +76,9 @@ describe('项目登记的私有路径', () => {
         expect(isPrivateRoute(address, privatePaths), address).toBe(true)
       expect(checked.privatePaths, path).toContain(path)
     }
-    expect(privateMeta('/create/1')).toEqual([{ name: 'robots', content: 'noindex, nofollow' }])
+    expect(robotsMeta('/create/1', true)).toEqual([
+      { name: 'robots', content: 'noindex, nofollow' },
+    ])
   })
 
   it.each(['/create', '/create/new', '/create-guide', '/login', '/login-tips'])(

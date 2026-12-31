@@ -336,7 +336,7 @@ export function fakeClock(start = Date.parse('2026-12-02T00:00:00Z')) {
  */
 export async function runProvision(
   argv,
-  { fetch, keychain: values = {}, hosts = ['example.org'], env = {} } = {},
+  { fetch, keychain: values = {}, hosts = ['example.org'], env = {}, indexable } = {},
 ) {
   const redact = createRedactor()
   const keychain = fakeKeychain({ ...values }, redact)
@@ -356,6 +356,7 @@ export async function runProvision(
           production: hosts.length ? production : { ...production, hosts: [] },
           staging: environmentTarget('staging', { APP_URL: 'https://staging.example.org' }),
         },
+        indexable,
         adminMcp: { enabled: false },
         analytics: { enabled: true, goals: [], props: [] },
       },
