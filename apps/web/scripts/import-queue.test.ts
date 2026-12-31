@@ -18,6 +18,8 @@ type Instance = Awaited<ReturnType<typeof unstable_startWorker>>
 /** 假平台：记下谁来过、同时来了几个；`answer` 决定怎么回 */
 const platform = {
   names: [] as string[],
+  /** 已经排上队的人，由主程序拿到取号结果后来报 */
+  queued: new Set<string>(),
   active: 0,
   most: 0,
   answer: (_name: string, response: ServerResponse): void | Promise<void> => void response.end(),
@@ -40,6 +42,10 @@ const server = createServer(async (request, response) => {
     .split('?')[0]
     ?.split('/')
     .at(-1) as string
+  if (request.url?.startsWith('/queued/')) {
+    platform.queued.add(name)
+    return void response.end()
+  }
   platform.names.push(name)
   platform.active += 1
   platform.most = Math.max(platform.most, platform.active)
@@ -147,7 +153,17 @@ export default {
       })
       return Response.json(await importGames(query.get('platform'), query.get('username'), {
         ...deps,
-        queues: createQueues((name) => open(query.get('line') + name), background, { waitMs: 30_000, workMs: holdMs, holdMs }),
+        queues: createQueues((name) => {
+          const line = open(query.get('line') + name)
+          return {
+            ...line,
+            take: async (ticket, hold) => {
+              const turn = await line.take(ticket, hold)
+              await (await fetch(env.PLATFORM + '/queued/' + query.get('username'))).text()
+              return turn
+            },
+          }
+        }, background, { waitMs: 30_000, workMs: holdMs, holdMs }),
         fetch: (url, init) => fetch(env.PLATFORM + new URL(url).pathname, init),
       }))
     } catch (error) {
@@ -164,7 +180,7 @@ export default {
 
 beforeEach(() => {
   line += 1
-  Object.assign(platform, { names: [], most: 0 })
+  Object.assign(platform, { names: [], most: 0, queued: new Set() })
   platform.answer = async (name, response) => {
     await sleep(150)
     response.end(games(name))
@@ -180,16 +196,21 @@ afterAll(async () => {
 
 it('多个主程序实例同时导入，对外同一时间只有一个请求，先来先办；另一个平台不用等', async () => {
   const jobs: ReturnType<typeof load>[] = []
-  // 第一个办得久一点，其余的都赶在它办完之前按次序排上
+  let finish = () => {}
+  // 第一个等其余的都按次序排上才办完
   platform.answer = async (name, response) => {
-    await sleep(name === 'player0' ? 1_500 : 100)
+    if (name === 'player0') await new Promise<void>((resolve) => (finish = resolve))
+    else await sleep(100)
     response.end(games(name))
   }
   const names = Array.from({ length: 6 }, (_, index) => `player${index}`)
   for (const [index, name] of names.entries()) {
     jobs.push(load(index % 3, name))
-    await sleep(150)
+    // 确认排上了再来下一个：各主程序到计数 Worker 的快慢不一，不能靠间隔时间保证先后
+    await expect.poll(() => platform.queued.has(name), { timeout: 10_000 }).toBe(true)
   }
+  await expect.poll(() => platform.active).toBe(1)
+  finish()
   const results = await Promise.all(jobs)
   expect(results.map(({ status, username }) => [status, username])).toEqual(
     names.map((name) => [200, name]),
@@ -197,7 +218,6 @@ it('多个主程序实例同时导入，对外同一时间只有一个请求，�
   expect(platform.most).toBe(1)
   expect(platform.names).toEqual(names)
 
-  let finish = () => {}
   platform.answer = (name, response) => {
     if (name !== 'slow') return void response.end('{"archives":[]}')
     finish = () => void response.end(games(name))
