@@ -34,6 +34,7 @@ export function rateLimitContract(target: string, create: Create) {
         api: { limit: 60, periodSeconds: 60 },
         shareCard: { limit: 30, periodSeconds: 60 },
         'admin-mcp': { limit: 120, periodSeconds: 60 },
+        chessImport: { limit: 10, periodSeconds: 600 },
       })
     })
 

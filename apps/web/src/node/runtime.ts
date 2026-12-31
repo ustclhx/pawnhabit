@@ -5,6 +5,7 @@ import { createDb, type Database } from '@pawnhabit/db'
 import type { EmailQueueMessage } from '@pawnhabit/email/queue'
 import {
   createCacheFailureMonitor,
+  createMemoryTurnQueues,
   type KeyValueStore,
   monitorKeyValueStore,
   type RequestMetadata,
@@ -128,6 +129,8 @@ export async function createNodeWebProcess(
     throw error
   }
   const background = createNodeBackgroundTasks()
+  // 自托管只跑一个 web 进程，队伍放在进程内
+  const importQueues = createMemoryTurnQueues()
   const emailQueue = createNodeQueueProducer<EmailQueueMessage>(db, 'pawnhabit-email').producer
   const eventsQueue = createNodeQueueProducer<unknown>(db, 'pawnhabit-events').producer
   const jobsHealthSchema = z.object({
@@ -248,6 +251,7 @@ export async function createNodeWebProcess(
       background,
       cache: monitored(cache.kv('settings')),
       rateLimiter: cache.rateLimiter,
+      importQueues: { available: true, value: importQueues },
       requestMeta,
       observability: observer,
       emailQueue: { available: true, value: emailQueue },

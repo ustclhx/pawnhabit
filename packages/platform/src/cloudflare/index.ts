@@ -14,10 +14,13 @@ import {
   type DatabaseAccess,
   defaultRateLimitPolicies,
   type KeyValueStore,
+  type OpenTurnQueue,
   type PlatformEnv,
   type RateLimiter,
   type RateLimitPolicies,
+  TURN_TIMEOUT_MS,
 } from '../index.ts'
+import type { ImportQueue } from './import-queue.ts'
 import type { RateLimitCounter } from './rate-limit-counter.ts'
 
 export * from './queue.ts'
@@ -137,6 +140,30 @@ export function createCloudflareKv(
  */
 export const RATE_LIMIT_TIMEOUT_MS = 3_000
 
+/** 调用计数 Worker 里的对象：限时，出错或超时一律 503、不放行；日志只有事件与 `fields`，不记键与异常正文 */
+async function callCounter<T>(
+  event: string,
+  fields: Readonly<Record<string, string>>,
+  timeoutMs: number,
+  call: () => Promise<T>,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  try {
+    return await Promise.race([
+      call(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), timeoutMs)
+      }),
+    ])
+  } catch (error) {
+    const { overloaded = false, message } = error as { overloaded?: boolean; message?: string }
+    log.warn(event, { ...fields, overloaded, timeout: message === 'timeout' })
+    throw new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', { status: 503 })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * 限流：每个「策略 + 键」对应计数 Worker 里的一个 Durable Object（rate-limit-counter.ts），全局精确计数。
  * 不用原生 Rate Limiting 绑定：它按运行实例各自计数，主 Worker 放到数据库旁边后请求分散到多个实例，超额也拦不住
@@ -154,30 +181,53 @@ export function createCloudflareRateLimiter(
           status: 503,
         })
       const { limit, periodSeconds } = policies[policy]
-      let timer: ReturnType<typeof setTimeout> | null = null
-      try {
-        // 键里有 IP：直接按名字取会让平台把名字随定时器保存，换成编号后平台只看得到摘要
-        // （https://developers.cloudflare.com/durable-objects/api/id/#name ，2026-12-28 核对）
-        const id = counters.idFromString(counters.idFromName(`${policy}:${key}`).toString())
-        const success = await Promise.race([
-          counters.get(id).hit(limit, periodSeconds * 1_000),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () => reject(new Error('timeout')),
-              options.timeoutMs ?? RATE_LIMIT_TIMEOUT_MS,
-            )
-          }),
-        ])
-        return { success }
-      } catch (error) {
-        // 不记键与异常正文
-        const { overloaded = false, message } = error as { overloaded?: boolean; message?: string }
-        log.warn('rate_limit.unavailable', { policy, overloaded, timeout: message === 'timeout' })
-        throw new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', { status: 503 })
-      } finally {
-        clearTimeout(timer)
-      }
+      const success = await callCounter(
+        'rate_limit.unavailable',
+        { policy },
+        options.timeoutMs ?? RATE_LIMIT_TIMEOUT_MS,
+        async () => {
+          // 键里有 IP：直接按名字取会让平台把名字随定时器保存，换成编号后平台只看得到摘要
+          // （https://developers.cloudflare.com/durable-objects/api/id/#name ，2026-12-28 核对）
+          const id = counters.idFromString(counters.idFromName(`${policy}:${key}`).toString())
+          return counters.get(id).hit(limit, periodSeconds * 1_000)
+        },
+      )
+      return { success }
     },
+  }
+}
+
+/**
+ * 全站一份的队伍：每个名称对应计数 Worker 里的一个 Durable Object（import-queue.ts）。
+ * 冷却与让位交给 `background` 延续：访客这时关掉页面，也要把它们送到。
+ */
+export function createCloudflareTurnQueues(
+  queues: DurableObjectNamespace<ImportQueue> | undefined,
+  background: BackgroundTasks,
+  options: { timeoutMs?: number } = {},
+): OpenTurnQueue {
+  return (queue) => {
+    if (!queues)
+      throw new AppError('CAPABILITY_UNAVAILABLE', `${queue} queue is unavailable`, { status: 503 })
+    // 同一个存根上的调用按发出的顺序到达：超时后才放行的，会被随后的让位收回
+    const line = queues.get(queues.idFromName(queue))
+    const call = <T>(operation: string, run: () => Promise<T>) =>
+      callCounter(
+        'import_queue.unavailable',
+        { queue, operation },
+        options.timeoutMs ?? TURN_TIMEOUT_MS,
+        run,
+      )
+    return {
+      take: (ticket, holdMs) => call('take', async () => line.take(ticket, holdMs)),
+      leave: (ticket) =>
+        background.waitUntil(call('leave', async () => line.leave(ticket)).catch(() => {})),
+      coolDown: (ms) => {
+        const cooling = call('cool_down', async () => line.coolDown(ms))
+        background.waitUntil(cooling.catch(() => {}))
+        return cooling
+      },
+    }
   }
 }
 

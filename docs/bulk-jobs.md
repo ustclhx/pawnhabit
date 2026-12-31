@@ -57,7 +57,7 @@ staging / production 的 `CRON_PROFILE=reduced` 合并为 `*/30`；「十分钟�
 | `refund_contact_cleanup` | 每日 04:00 | 清空已结束退款申请的联系邮箱（PII） | 500 条联系邮箱 | 截止 = 数据库时钟 − 30 天（最小 1 天）；完成时间早于下限的行不清空并告警 | `packages/billing/src/cron.ts` |
 | `signup_bonus_ip_claim_cleanup` | 每日 04:00 | 删除注册赠送同网络计数用的网段摘要 | 1000 条网段摘要 | 截止 = 数据库时钟 − 35 天（最小 30 天，不短于计数窗口）；偏差 ≤5 分钟；`created_at` 早于下限的行不删除并告警 | `packages/billing/src/cron.ts` |
 | `agents-retention` | Durable Object alarm（web，每个 agent 对话实例） | 超过保留期的 agent 对话归档并 `destroy()` 实例存储 | 1 个会话（每次 alarm） | `retentionDays` 最小 1 天；数据库时钟基准、偏差 ≤5 分钟；`updatedAt` 早于下限或在未来的不删除，6 小时后重查并告警 | `plugins/agents/src/core/lifecycle.ts` |
-| `rate-limit-window` | Durable Object alarm（限流计数 Worker，每个「策略 + 键」一个实例） | 限流窗口结束后清空该实例的计数 | 1 个键的计数（每次 alarm） | 只清空已到期的窗口；触发时窗口还没结束（例如刚开了新窗口）就改到窗口结束再清。数据只有计数与到期时间，最长保留一个窗口（60 秒） | `packages/platform/src/cloudflare/rate-limit-counter.ts` |
+| `rate-limit-window` | Durable Object alarm（限流计数 Worker，每个「策略 + 键」一个实例） | 限流窗口结束后清空该实例的计数 | 1 个键的计数（每次 alarm） | 只清空已到期的窗口；触发时窗口还没结束（例如刚开了新窗口）就改到窗口结束再清。数据只有计数与到期时间，最长保留一个窗口（一般 60 秒，导入棋局 10 分钟） | `packages/platform/src/cloudflare/rate-limit-counter.ts` |
 | `node-queue-cleanup` | **未调度**（Node 运维入口占位） | 删除终态队列批次、消息、死信与 workflow 事件 | 1000 个终态批次（workflow 事件清理另限 1000 个 workflow） | 保留期 ≥1 小时（参数校验）；`finished_at` 早于下限的批次不删除；接入调度时补整轮防护 | `packages/platform/src/node/job-maintenance.ts` |
 
 ## 不在守卫范围的删除

@@ -27,6 +27,7 @@ import {
   createCloudflareQueue,
   createCloudflareRateLimiter,
   createCloudflareRequestMetadata,
+  createCloudflareTurnQueues,
 } from '@pawnhabit/platform/cloudflare'
 import { AppError, isPublicAppError, isUuidV7, toErrorResponse } from '@pawnhabit/shared'
 import { log, redactConsoleErrors, withLogContext } from '@pawnhabit/shared/log'
@@ -375,6 +376,10 @@ function createCloudflareWebRuntime(
     config,
     cache,
     rateLimiter,
+    importQueues: {
+      available: true,
+      value: createCloudflareTurnQueues(env.IMPORT_QUEUE, background),
+    },
     requestMeta,
     observability: { enabled: sentryEnabled(env), captureError: captureServerError },
     files: { available: true, value: files },

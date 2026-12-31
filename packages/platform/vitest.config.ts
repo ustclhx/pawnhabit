@@ -29,7 +29,11 @@ export default defineConfig({
         ],
         test: {
           name: 'cloudflare',
-          include: ['test/cloudflare.test.ts', 'test/rate-limit.test.ts'],
+          include: [
+            'test/cloudflare.test.ts',
+            'test/rate-limit.test.ts',
+            'test/import-queue.test.ts',
+          ],
         },
       },
     ],

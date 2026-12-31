@@ -1,6 +1,11 @@
 // 本地演示的请求运行时：顶替两种目标各自的装配（server.ts、node/runtime.ts），不读环境变量、绑定和密钥，也不建任何连接。
 // 所有人都是未登录的访客；公开页各自取示例或空数据，漏掉的取库、限流、发信等调用马上报错，不等连接超时。
-import type { BackgroundTasks, RequestMetadata } from '@pawnhabit/platform'
+import {
+  type BackgroundTasks,
+  createMemoryTurnQueues,
+  type OpenTurnQueue,
+  type RequestMetadata,
+} from '@pawnhabit/platform'
 import { AppError, toErrorResponse } from '@pawnhabit/shared'
 import { prerenderRules } from '../features/marketing/prerender.ts'
 import type { FrontVersion } from './front-version.ts'
@@ -38,11 +43,15 @@ function unavailableFacade<T extends object>(known: Partial<T> = {}): T {
   })
 }
 
+/** 导入棋局不需要数据库，演示里照常可用；只有一个人在用，排队在本进程内，不限次。用到才建：顶层调用会让演示代码留在正式产物里 */
+let importQueues: OpenTurnQueue | undefined
+
 export function createDemoRuntime(
   requestMeta: RequestMetadata,
   { background, front }: { background?: BackgroundTasks; front?: FrontVersion | null } = {},
 ): WebRuntime {
   const db = unavailableFacade<WebRuntime['db']>()
+  importQueues ??= createMemoryTurnQueues()
   // 会话守卫先按 Cookie 名找会话，找不到就按未登录处理，走不到取库（@pawnhabit/auth 的 requireFreshSession）
   const auth = unavailableFacade({
     $context: Promise.resolve({
@@ -61,7 +70,10 @@ export function createDemoRuntime(
     purchaseClosed: true,
     authPageRules: prerenderRules('cloudflare'),
     cache: { get: async () => null, put: async () => {}, delete: async () => {} },
-    rateLimiter: { limit: async () => unavailable() },
+    rateLimiter: {
+      limit: async (policy) => (policy === 'chessImport' ? { success: true } : unavailable()),
+    },
+    importQueues: { available: true, value: importQueues },
     emailQueue: { available: false },
     eventsQueue: { available: false },
     files: { available: false },
