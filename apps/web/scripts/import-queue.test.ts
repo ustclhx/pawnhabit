@@ -6,8 +6,10 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createMemoryTurnQueues } from '@pawnhabit/platform'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { unstable_startWorker } from 'wrangler'
+import { createQueues, importGames } from '../src/features/chess/import/import.server.ts'
 
 const path = (file: string) => fileURLToPath(new URL(file, import.meta.url))
 const root = mkdtempSync(join(tmpdir(), 'import-queue-'))
@@ -134,15 +136,18 @@ export default {
   async fetch(request, env, ctx) {
     const query = new URL(request.url).searchParams
     try {
-      const open = createCloudflareTurnQueues(env.IMPORT_QUEUE, createCloudflareBackgroundTasks(ctx))
+      const background = createCloudflareBackgroundTasks(ctx)
+      const open = createCloudflareTurnQueues(env.IMPORT_QUEUE, background)
+      const holdMs = Number(query.get('holdMs'))
       const deps = importDeps({
+        background,
         importQueues: { available: true, value: open },
         rateLimiter: createCloudflareRateLimiter(env.RATE_LIMITER),
         requestMeta: { clientIp: request.headers.get('x-visitor'), requestId: 'test' },
       })
       return Response.json(await importGames(query.get('platform'), query.get('username'), {
         ...deps,
-        queues: createQueues((name) => open(query.get('line') + name), { waitMs: 30_000, holdMs: Number(query.get('holdMs')) }),
+        queues: createQueues((name) => open(query.get('line') + name), background, { waitMs: 30_000, workMs: holdMs, holdMs }),
         fetch: (url, init) => fetch(env.PLATFORM + new URL(url).pathname, init),
       }))
     } catch (error) {
@@ -260,6 +265,32 @@ it('正在导入的实例整个消失：到期之前不放行别人，到期后�
   expect(left).toBeGreaterThan(holdMs - 300)
   expect(left).toBeLessThan(holdMs + 5_000)
 }, 30_000)
+
+it('对方报错却一直不发完正文：先断开再放下一个（自托管走的 Node 连接）', async () => {
+  platform.answer = (name, response) => {
+    if (name !== 'missing') return void response.end(games(name))
+    response.writeHead(404)
+    response.write('partial')
+  }
+  const deps = {
+    queues: createQueues(createMemoryTurnQueues()),
+    rateLimiter: { limit: async () => ({ success: true }) },
+    clientIp: null,
+    fetch: ((url: string, init?: RequestInit) =>
+      fetch(
+        `http://127.0.0.1:${(server.address() as AddressInfo).port}${new URL(url).pathname}`,
+        init,
+      )) as typeof fetch,
+  }
+  const missing = expect(importGames('lichess', 'missing', deps)).rejects.toMatchObject({
+    code: 'PLAYER_NOT_FOUND',
+  })
+  const next = importGames('lichess', 'next', deps)
+  await missing
+  expect(await next).toMatchObject({ username: 'next' })
+  expect(platform.names).toEqual(['missing', 'next'])
+  expect(platform.most).toBe(1)
+})
 
 it('同一来源 10 分钟 10 次，几个实例合起来算；超限的不对外请求，别的访客照常', async () => {
   platform.answer = (name, response) => void response.end(games(name))

@@ -1,7 +1,7 @@
-import { createMemoryTurnQueues, type TurnQueue } from '@pawnhabit/platform'
+import { createMemoryTurnQueues, MAX_WAITING, type TurnQueue } from '@pawnhabit/platform'
 import { AppError } from '@pawnhabit/shared'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { cooldownSeconds, createQueues, GAME_LIMIT, importGames } from './import.server.ts'
+import { cooldownSeconds, createQueues, GAME_LIMIT, importGames, LIMITS } from './import.server.ts'
 import { PlatformQueue } from './queue.server.ts'
 
 const lichessGame = (id: string, change: object = {}) => ({
@@ -98,7 +98,7 @@ it('前一个请求断开后不会一直占着位置', async () => {
   const busy = expect(next).rejects.toMatchObject({ code: 'IMPORT_BUSY', status: 503 })
   await vi.advanceTimersByTimeAsync(31_000)
   await busy
-  await vi.advanceTimersByTimeAsync(20_000)
+  await vi.advanceTimersByTimeAsync(LIMITS.holdMs - 31_000)
   await expect(queues.lichess.run(async () => 'ok')).resolves.toBe('ok')
   release()
 })
@@ -108,8 +108,9 @@ it('被当成断开、让出过位置的人回来时重新排队，不会插到�
   const wake: (() => void)[] = []
   const queue = new PlatformQueue(
     'Lichess',
-    { waitMs: 60_000, holdMs: 10_000 },
+    { waitMs: 60_000, workMs: 10_000, holdMs: 10_000 },
     createMemoryTurnQueues(() => now)('lichess'),
+    undefined,
     { now: () => now, sleep: () => new Promise((resolve) => wake.push(resolve)) },
   )
   const tick = async () => {
@@ -400,4 +401,141 @@ it('限流后先记下停多久再让位；没能记下就不让位，等占用�
     publicDetails: { retryAfterSeconds: 90 },
   })
   expect(steps).toEqual([])
+})
+
+it('放行后停顿到超过期限才恢复：不再发请求，按超时结束并让位', async () => {
+  const memory = createMemoryTurnQueues()('lichess')
+  let resume = () => {}
+  const line: TurnQueue = {
+    ...memory,
+    take: async (ticket, holdMs) => {
+      const turn = await memory.take(ticket, holdMs)
+      await new Promise<void>((resolve) => (resume = resolve))
+      return turn
+    },
+  }
+  const api = { ...deps((url) => ndjson(lichessGame('a', asked(url)))) }
+  const paused = { ...api, queues: createQueues(() => line) }
+  const late = expect(importGames('lichess', 'late', paused)).rejects.toMatchObject({
+    code: 'SOURCE_TIMEOUT',
+    status: 504,
+  })
+  await vi.advanceTimersByTimeAsync(LIMITS.workMs)
+  resume()
+  await late
+  expect(api.calls).toHaveLength(0)
+  await expect(
+    importGames('lichess', 'next', { ...api, queues: createQueues(() => memory) }),
+  ).resolves.toMatchObject({ username: 'next' })
+})
+
+it('整个导入共用一个期限：每个请求只用剩下的时间，到期后不再发下一个', async () => {
+  const timeout = vi.spyOn(AbortSignal, 'timeout')
+  const spend = [LIMITS.workMs - 5_000, 5_000]
+  const api = deps((url) => {
+    vi.setSystemTime(Date.now() + (spend.shift() ?? 0))
+    return Response.json(
+      url.endsWith('/archives')
+        ? { archives: ['2026/11', '2026/12'].map((month) => `https://x.example/games/${month}`) }
+        : { games: [] },
+    )
+  })
+  await expect(importGames('chess.com', 'tester', api)).rejects.toMatchObject({
+    code: 'SOURCE_TIMEOUT',
+    status: 504,
+  })
+  expect(api.calls).toHaveLength(2)
+  expect(timeout.mock.calls).toEqual([[15_000], [5_000]])
+  timeout.mockRestore()
+})
+
+it('冷却没能记下时，从最晚收到 429 算起，占用仍挡满 60 秒', async () => {
+  const memory = createMemoryTurnQueues()('lichess')
+  const line: TurnQueue = { ...memory, coolDown: () => Promise.reject(new Error('down')) }
+  let limited = true
+  const api = {
+    ...deps((url) => {
+      if (!limited) return ndjson(lichessGame('a', asked(url)))
+      vi.setSystemTime(Date.now() + LIMITS.workMs)
+      return new Response('', { status: 429 })
+    }),
+    queues: createQueues(() => line),
+  }
+  await expect(importGames('lichess', 'one', api)).rejects.toMatchObject({ code: 'RATE_LIMITED' })
+  limited = false
+  const early = expect(importGames('lichess', 'two', api)).rejects.toMatchObject({
+    code: 'IMPORT_BUSY',
+  })
+  await vi.advanceTimersByTimeAsync(30_000)
+  await early
+  await vi.advanceTimersByTimeAsync(20_000)
+  const next = importGames('lichess', 'three', api)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(api.calls).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(2_000)
+  await expect(next).resolves.toMatchObject({ username: 'three' })
+})
+
+it('等的人满了，新来的马上得到「太忙」，不发请求', async () => {
+  const memory = createMemoryTurnQueues()
+  const line = memory('lichess')
+  for (let i = 0; i <= MAX_WAITING; i += 1) await line.take(`held${i}`, 60_000)
+  const api = { ...deps(() => ndjson()), queues: createQueues(memory) }
+  await expect(importGames('lichess', 'tester', api)).rejects.toMatchObject({
+    code: 'IMPORT_BUSY',
+    status: 503,
+  })
+  expect(api.calls).toHaveLength(0)
+})
+
+it('状态不对时先关掉对方的正文再让位，429 仍先记冷却；关不掉也照常返回', async () => {
+  const run = async (status: number, cancel: () => Promise<void>) => {
+    const steps: string[] = []
+    const line: TurnQueue = {
+      take: async () => ({ state: 'ready' }),
+      leave: () => void steps.push('leave'),
+      coolDown: async () => void steps.push('cool'),
+    }
+    const body = new ReadableStream({
+      cancel: () => {
+        steps.push('cancel')
+        return cancel()
+      },
+    })
+    const api = {
+      ...deps(() => new Response(body, { status })),
+      queues: createQueues(() => line),
+    }
+    const failed = expect(importGames('lichess', 'tester', api)).rejects.toBeInstanceOf(AppError)
+    await vi.advanceTimersByTimeAsync(1_000)
+    await failed
+    return steps
+  }
+  const fine = async () => {}
+  expect(await run(404, fine)).toEqual(['cancel', 'leave'])
+  expect(await run(500, fine)).toEqual(['cancel', 'leave'])
+  expect(await run(429, fine)).toEqual(['cool', 'cancel', 'leave'])
+  expect(await run(404, () => Promise.reject(new Error('stuck')))).toEqual(['cancel', 'leave'])
+  expect(await run(429, () => new Promise(() => {}))).toEqual(['cool', 'cancel', 'leave'])
+})
+
+it('轮到之后才交给后台办完：访客关掉页面也会让位，还在排队的不算', async () => {
+  const kept: Promise<unknown>[] = []
+  const queues = createQueues(createMemoryTurnQueues(), {
+    waitUntil: (work) => void kept.push(work),
+  })
+  let fail = () => {}
+  const first = expect(
+    queues.lichess.run(() => new Promise((_, reject) => (fail = () => reject(new Error('gone'))))),
+  ).rejects.toThrow('gone')
+  const second = queues.lichess.run(async () => 'second')
+  await vi.advanceTimersByTimeAsync(300)
+  expect(kept).toHaveLength(1)
+  fail()
+  // 交给后台的那份不带错误，结束时已经让位
+  await expect(kept[0]).resolves.toBeUndefined()
+  await first
+  await vi.advanceTimersByTimeAsync(100)
+  await expect(second).resolves.toBe('second')
+  expect(kept).toHaveLength(2)
 })

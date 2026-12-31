@@ -1,4 +1,5 @@
 import {
+  type BackgroundTasks,
   type OpenTurnQueue,
   type RateLimiter,
   requireCapability,
@@ -8,7 +9,7 @@ import { AppError } from '@pawnhabit/shared'
 import type { WebRuntime } from '../../../server/runtime.ts'
 import type { Platform } from '../game/pgn.ts'
 import { type ImportedGame, type ImportResponse, isPlatform, PLATFORM_NAMES } from './games.ts'
-import { PlatformQueue, SourceRateLimited } from './queue.server.ts'
+import { type Hold, PlatformQueue, type QueueLimits, SourceRateLimited } from './queue.server.ts'
 
 /** 一次给最近几盘：30 局体检要用满 */
 export const GAME_LIMIT = 30
@@ -21,18 +22,30 @@ const MIN_COOLDOWN_SECONDS = 60
 /** 平台要求能认出来访程序；不写任何人的邮箱 */
 const USER_AGENT = 'PawnHabit/1.0 (+https://pawnhabit.com; one request at a time)'
 
-const LIMITS = {
+/** 从取号算起，对外请求最晚到什么时候：放行结果最晚送到的时间，加上三个请求都用满时限 */
+const WORK_MS = TURN_TIMEOUT_MS + MAX_REQUESTS * REQUEST_TIMEOUT_MS
+/** 计时器到点后晚一点才执行的余量 */
+const TIMER_SLACK_MS = 1_000
+
+export const LIMITS: QueueLimits = {
   waitMs: 30_000,
-  // 三个请求都用满时限，加上放行结果最晚送到的时间：不会前一个还在外面就放下一个
-  holdMs: MAX_REQUESTS * REQUEST_TIMEOUT_MS + TURN_TIMEOUT_MS + 1_000,
+  workMs: WORK_MS,
+  // 429 最晚在 WORK_MS 时收到；停多久没能记下时全靠占用挡着，从那时起还要停满最短的冷却时间
+  holdMs: WORK_MS + MIN_COOLDOWN_SECONDS * 1_000 + TIMER_SLACK_MS,
 }
 
 export const createQueues = (
   open: OpenTurnQueue,
+  background?: BackgroundTasks,
   limits = LIMITS,
 ): Record<Platform, PlatformQueue> => ({
-  'chess.com': new PlatformQueue(PLATFORM_NAMES['chess.com'], limits, open('chess.com')),
-  lichess: new PlatformQueue(PLATFORM_NAMES.lichess, limits, open('lichess')),
+  'chess.com': new PlatformQueue(
+    PLATFORM_NAMES['chess.com'],
+    limits,
+    open('chess.com'),
+    background,
+  ),
+  lichess: new PlatformQueue(PLATFORM_NAMES.lichess, limits, open('lichess'), background),
 })
 
 export interface ImportDeps {
@@ -44,11 +57,12 @@ export interface ImportDeps {
 }
 
 export const importDeps = (
-  runtime: Pick<WebRuntime, 'importQueues' | 'rateLimiter' | 'requestMeta'>,
+  runtime: Pick<WebRuntime, 'background' | 'importQueues' | 'rateLimiter' | 'requestMeta'>,
 ): ImportDeps => ({
   fetch: (input, init) => globalThis.fetch(input, init),
   queues: createQueues(
     requireCapability(runtime.importQueues ?? { available: false }, 'Import queue'),
+    runtime.background,
   ),
   rateLimiter: runtime.rateLimiter,
   clientIp: runtime.requestMeta.clientIp,
@@ -86,7 +100,7 @@ function refuse(response: Response, platform: Platform): void {
 }
 
 /** 边读边数，超过上限就停；Workers 的内存有限，不能把任意长的正文读进来 */
-async function readBody(response: Response): Promise<string> {
+async function readBody(response: Response, hold: Hold): Promise<string> {
   const reader = response.body?.getReader()
   if (!reader) return ''
   const decoder = new TextDecoder()
@@ -97,7 +111,7 @@ async function readBody(response: Response): Promise<string> {
     if (done) return text + decoder.decode()
     size += value.byteLength
     if (size > MAX_BODY_BYTES) {
-      await reader.cancel().catch(() => undefined)
+      hold.beforeLeave(() => reader.cancel())
       throw new Error('Response body is too large')
     }
     text += decoder.decode(value, { stream: true })
@@ -109,19 +123,24 @@ async function request(
   url: string,
   accept: string,
   deps: ImportDeps,
+  hold: Hold,
 ): Promise<string> {
   const name = PLATFORM_NAMES[platform]
   try {
+    // 占用到期后下一位可能已经在请求了：不再发
+    const left = hold.left()
+    if (left <= 0) throw new DOMException('Import ran out of time', 'TimeoutError')
     const response = await deps.fetch(url, {
       headers: { accept, 'user-agent': USER_AGENT },
       // 只访问写死的两个域名：对方要跳到别处时不跟过去
       redirect: 'manual',
       // 正文也算在时限内：Lichess 边查边发，可能连上后很久才发完
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(Math.min(REQUEST_TIMEOUT_MS, left)),
     })
     // 先看状态再读正文：限流要立刻记下，不能因为正文读不完而丢掉
+    if (!response.ok) hold.beforeLeave(() => response.body?.cancel())
     refuse(response, platform)
-    return await readBody(response)
+    return await readBody(response, hold)
   } catch (cause) {
     if (cause instanceof AppError) throw cause
     const timedOut = cause instanceof Error && cause.name === 'TimeoutError'
@@ -160,7 +179,11 @@ interface LichessGame {
 /** 还没下完，或没真正开始就取消的对局 */
 const LICHESS_UNFINISHED = new Set(['created', 'started', 'aborted', 'noStart', 'unknownFinish'])
 
-async function lichessGames(username: string, deps: ImportDeps): Promise<ImportedGame[]> {
+async function lichessGames(
+  username: string,
+  deps: ImportDeps,
+  hold: Hold,
+): Promise<ImportedGame[]> {
   const query = new URLSearchParams({
     // 变体和没下完的要剔掉，多要几局才凑得满
     max: String(GAME_LIMIT + 10),
@@ -176,6 +199,7 @@ async function lichessGames(username: string, deps: ImportDeps): Promise<Importe
     `https://lichess.org/api/games/user/${encodeURIComponent(username)}?${query}`,
     'application/x-ndjson',
     deps,
+    hold,
   )
   const id = username.toLowerCase()
   return body
@@ -217,11 +241,15 @@ interface ChessComGame {
   black: { username: string; result: string }
 }
 
-async function chessComGames(username: string, deps: ImportDeps): Promise<ImportedGame[]> {
+async function chessComGames(
+  username: string,
+  deps: ImportDeps,
+  hold: Hold,
+): Promise<ImportedGame[]> {
   const base = `https://api.chess.com/pub/player/${encodeURIComponent(username.toLowerCase())}/games`
   const read = async <T>(path: string) =>
     parseJson<T>(
-      await request('chess.com', `${base}/${path}`, 'application/json', deps),
+      await request('chess.com', `${base}/${path}`, 'application/json', deps, hold),
       'chess.com',
     )
   const { archives = [] } = await read<{ archives?: string[] }>('archives')
@@ -285,7 +313,7 @@ export async function importGames(
   if (!success)
     throw new AppError('RATE_LIMITED', 'Too many requests, please try again later', { status: 429 })
   const load = platform === 'lichess' ? lichessGames : chessComGames
-  const games = await deps.queues[platform].run(() => load(name, deps))
+  const games = await deps.queues[platform].run((hold) => load(name, deps, hold))
   if (games.length === 0)
     throw new AppError(
       'NO_GAMES',

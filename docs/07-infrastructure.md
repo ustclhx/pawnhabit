@@ -318,7 +318,7 @@ main:  以上；带预发的仓库另有 数据库迁移(staging) → 部署 sta
 tag:   发布门禁 → production 审批 → 核对生产域名 → 解析部署资源（只查找） → 核对域名归属、运行位置、第三方登录与前置的密钥名称 → 构建 jobs/web/前置 → 核对构建产物 → 数据库迁移 → 部署 jobs → 主 Worker 与前置 → 线上版本核对 → 冒烟测试
 ```
 
-production 在 deploy job 的构建前运行同一脚本的只读 plan，缺资源即失败；回滚到本功能之前的 tag 时脚本仍来自 main，旧 tag 的 web 按其 `wrangler.jsonc` 构建。目标提交没有 `apps/web/wrangler.front.jsonc` 时跳过前置，只部署 web，由它取回域名；没有 `apps/web/wrangler.limiter.jsonc` 时不部署计数 Worker，线上那个留着不动。
+production 在 deploy job 的构建前运行同一脚本的只读 plan，缺资源即失败；回滚到本功能之前的 tag 时脚本仍来自 main，旧 tag 的 web 按其 `wrangler.jsonc` 构建。目标提交没有 `apps/web/wrangler.front.jsonc` 时跳过前置，只部署 web，由它取回域名；没有 `apps/web/wrangler.limiter.jsonc` 时不部署计数 Worker，线上那个留着不动。带 `ImportQueue` 的计数 Worker 上线后，不能回退到有这份配置却没有该类的提交。
 
 
 

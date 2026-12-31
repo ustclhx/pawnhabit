@@ -3,7 +3,7 @@ import { AppError } from '@pawnhabit/shared'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ImportQueue } from '../src/cloudflare/import-queue.ts'
 import { createCloudflareTurnQueues } from '../src/cloudflare/index.ts'
-import type { TurnLineState } from '../src/index.ts'
+import { MAX_WAITING, type TurnLineState } from '../src/index.ts'
 
 const HOLD_MS = 60_000
 let run = 0
@@ -58,6 +58,35 @@ describe('导入队伍的对象', () => {
     // 较短的冷却不会把已定的结束时间提前
     await line.coolDown(1)
     expect((await line.take('c', HOLD_MS)).state).toBe('cooling')
+  })
+
+  it('冷却一记下就保存：还没让位时重启，冷却仍在', async () => {
+    const { line } = nextLine()
+    await line.take('a', HOLD_MS)
+    await line.coolDown(90_000)
+    await evictDurableObject(line)
+    expect((await line.take('b', HOLD_MS)).state).toBe('cooling')
+  })
+
+  it('等的人满了就不再接，也不写存储；已在队里的次序不变，空出位置后再接', async () => {
+    const { line, stored } = nextLine()
+    await line.take('a', HOLD_MS)
+    const queued = Array.from({ length: MAX_WAITING }, (_, index) => `w${index}`)
+    for (const ticket of queued) await line.take(ticket, HOLD_MS)
+    await runInDurableObject(line, (queue, state) => {
+      const put = vi.spyOn(state.storage.kv, 'put')
+      expect(queue.take('extra', HOLD_MS)).toEqual({ state: 'full' })
+      expect(put).not.toHaveBeenCalled()
+      put.mockRestore()
+    })
+    expect((await stored())?.waiting).toEqual(queued)
+    expect(await line.take(`w${MAX_WAITING - 1}`, HOLD_MS)).toEqual({
+      state: 'waiting',
+      ahead: MAX_WAITING,
+    })
+    await line.leave('a')
+    expect(await line.take('w0', HOLD_MS)).toEqual({ state: 'ready' })
+    expect(await line.take('extra', HOLD_MS)).toEqual({ state: 'waiting', ahead: MAX_WAITING })
   })
 
   it('冷却结束后恢复放行', async () => {

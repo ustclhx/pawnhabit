@@ -1,6 +1,9 @@
 /** 排队的人每次轮询续一次；这么久没续说明请求已经断开，让出位置 */
 const WAITING_TTL_MS = 5_000
 
+/** 一条队最多多少人在等：一次导入通常要一两秒，排在更后面的人等到超时也轮不到，不如马上告诉他 */
+export const MAX_WAITING = 50
+
 /** 一次排队调用最多等多久，超时按不可用处理；占用时限要把它算进去，见 `TurnQueue.take` */
 export const TURN_TIMEOUT_MS = 3_000
 
@@ -9,6 +12,8 @@ export type Turn =
   /** 前面还有几个，含正在办的那个 */
   | { readonly state: 'waiting'; readonly ahead: number }
   | { readonly state: 'cooling'; readonly leftMs: number }
+  /** 等的人已满，没有排进去 */
+  | { readonly state: 'full' }
 
 /**
  * 一条队：先来先办，同一时间只有一个在办；冷却期间谁都不办。
@@ -17,7 +22,7 @@ export type Turn =
 export interface TurnQueue {
   /**
    * 排队，或再问一次轮到没有。轮到后最多占 `holdMs`，过期由后面的人接手；
-   * 时限从队伍放行时算起，调用方收到结果可能晚 `TURN_TIMEOUT_MS`，要留出这段。
+   * 时限从队伍放行时算起，调用方收到结果可能晚 `TURN_TIMEOUT_MS`，所以调用方要从发出这次调用之前算自己的期限。
    */
   take(ticket: string, holdMs: number): Promise<Turn>
   /** 办完或不等了，让出位置。失败不影响调用方：位置到期自动让出 */
@@ -80,6 +85,7 @@ export class TurnLine {
     const waiting = line.filter((one) => one === ticket || (this.#seen.get(one) ?? 0) > now)
     const dropped = waiting.length < line.length
     const joined = !waiting.includes(ticket)
+    if (joined && waiting.length >= MAX_WAITING) return { state: 'full' }
     if (joined) waiting.push(ticket)
     const ahead = waiting.indexOf(ticket) + (holder ? 1 : 0)
     if (ahead === 0) {
