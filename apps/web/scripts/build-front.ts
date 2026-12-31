@@ -10,6 +10,7 @@ import { type Unstable_Config, unstable_readConfig } from 'wrangler'
 import { mainBindingProblem } from '../../../scripts/deploy/front-binding.mjs'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
 import templateConfig from '../../../template.config.ts'
+import { SITE_INDEXABLE } from '../src/features/seo/indexing.project.ts'
 import { localizedPrivatePaths } from '../src/features/seo/private-paths.ts'
 import { projectFrontConfig } from '../src/front/config.project.ts'
 import type { FrontSecurity } from '../src/security-headers.ts'
@@ -53,6 +54,10 @@ export function frontDeployConfig(front: Unstable_Config, mainName: string | und
     assets: { ...front.assets, directory: '../client' },
   }
 }
+
+/** 静态目录的响应头：放开收录后去掉随整站开关的那几行（public/_headers 里写成 noindex, nofollow 的） */
+export const staticHeaders = (source: string, indexable: boolean) =>
+  indexable ? source.replace(/^ +X-Robots-Tag: noindex, nofollow\n/gm, '') : source
 
 export function bundleFront(
   options: {
@@ -105,6 +110,8 @@ export async function buildFront(output: string) {
   const out = path(`../${output}/front`)
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
+  const headers = path(`../${output}/client/_headers`)
+  writeFileSync(headers, staticHeaders(readFileSync(headers, 'utf8'), SITE_INDEXABLE))
   const vars = main.vars as Record<string, string | undefined>
   await bundleFront({
     security: frontSecurity(vars),

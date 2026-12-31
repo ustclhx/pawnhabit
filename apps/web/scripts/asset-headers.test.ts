@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { unstable_readConfig, unstable_startWorker } from 'wrangler'
 import { withSecurityHeaders } from '../src/security-headers.ts'
 import { STATIC_FILES } from '../src/server/static-files.ts'
+import { staticHeaders } from './build-front.ts'
 
 const path = (file: string) => fileURLToPath(new URL(file, import.meta.url))
 const policy = withSecurityHeaders({}, { https: true }).get('Referrer-Policy')
@@ -19,6 +20,22 @@ it('来源策略只在 /* 规则里写一次：命中多条规则时同名头会
     if (value) found.push([rule, value.trim()])
   }
   expect(found, 'public/_headers 只在 /* 下写 Referrer-Policy').toEqual([['/*', policy]])
+})
+
+it('整站不收录时每个静态目录都带一个收录标记；放开后页面用到的图片与许可文件不带', () => {
+  const source = readFileSync(path('../public/_headers'), 'utf8')
+  const marked = (indexable: boolean) => {
+    const found: string[] = []
+    let rule = ''
+    for (const line of staticHeaders(source, indexable).split('\n')) {
+      if (/^[^\s#]/.test(line)) rule = line.trim()
+      if (/^\s+X-Robots-Tag:\s*noindex/i.test(line)) found.push(rule)
+    }
+    return found.sort()
+  }
+  // 新增静态目录时也要在 public/_headers 写 X-Robots-Tag，写法见文件开头
+  expect(marked(false)).toEqual([...STATIC_FILES].sort())
+  expect(marked(true)).toEqual(['/engine/*', '/fonts/share-card/*', '/og/*'])
 })
 
 describe('真实 workerd 按仓库的路由规则与 _headers 应答', () => {

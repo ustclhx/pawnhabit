@@ -22,7 +22,7 @@ vi.mock('content-collections', () => ({
       title: 'Updates',
       description: 'What is new.',
       updates: [
-        { date: 'pending', title: 'Second', changes: ['A change that is not live yet'] },
+        { date: 'pending', title: 'Not live', changes: ['A change that is not live yet'] },
         { date: '2027-01-05', title: 'First', changes: ['A change'] },
       ],
       updatedAt: '2027-01-05',
@@ -58,7 +58,7 @@ describe('/llms-full.txt', () => {
 
   it('正文标题降一级，站内链接写成完整地址，没填的日期不写出来', () => {
     expect(text).toContain(`### Prices\n\nSee the [pricing page](${origin}/pricing).`)
-    expect(text).toContain('### Second\n\n- A change that is not live yet')
+    expect(text).toContain('### Not live\n\n- A change that is not live yet')
     expect(text).toContain('### First (2027-01-05)\n\n- A change')
   })
 

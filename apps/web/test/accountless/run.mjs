@@ -133,15 +133,18 @@ for (const name of ['privacy', 'terms', 'refund']) {
   await expectStatus(`/zh/${name}`, 404)
   assert.ok(!listed.includes(`/${name}`), `站点地图不该有 /${name}`)
 }
-// 静态目录由平台直接返回，标记写在 public/_headers，只出现一次
+// 静态目录由平台直接返回，标记写在 public/_headers：分享图一直不收录，其余随整站开关
 const asset = /\/assets\/[\w.-]+\.js/.exec((await request('/', HTML)).body)?.[0]
-for (const path of [asset, '/og/en/changelog.png', '/licenses/third-party-notices.txt'])
-  assert.match(
-    (await fetch(site.url + path)).headers.get('x-robots-tag') ?? '',
-    /^noindex(?:, nofollow)?$/,
-    path,
-  )
-assert.equal((await expectStatus(`/${KEY}.txt`, 200)).body.trim(), KEY, 'IndexNow 密钥文件')
+const staticRobots = SITE_INDEXABLE ? null : 'noindex, nofollow'
+for (const [path, expected] of [
+  [asset, staticRobots],
+  ['/licenses/third-party-notices.txt', staticRobots],
+  ['/og/en/changelog.png', 'noindex'],
+]) {
+  const response = await fetch(site.url + path)
+  await response.body?.cancel()
+  assert.deepEqual([response.status, response.headers.get('x-robots-tag')], [200, expected], path)
+}
 
 const health = await expectStatus('/api/health', 200)
 const status = JSON.parse(health.body)

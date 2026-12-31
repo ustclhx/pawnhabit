@@ -39,7 +39,7 @@ export function gateProjectRequest(
  * 经过前置的每个响应（预渲染页、闸门、主 Worker）返回前调用一次，WebSocket 除外；能读到最终状态码，适合爬虫上报与整站 noindex。
  * 改响应头用 `withResponseHeaders(response, { 'x-robots-tag': 'noindex' })`（./response.ts），不要自己重建响应。
  * 例外：静态目录（server/static-files.ts）里存在的文件由静态层直接返回，不到这里；它们的响应头写在 public/_headers，
- * 每个静态目录都写着 `X-Robots-Tag: noindex`（脚本、字体、分享图本来就不需要单独收录），不随整站开关变化；不要写进 `/*`，同名头会重复。
+ * 每个静态目录都写着 X-Robots-Tag，其中 `noindex, nofollow` 的随整站开关，放开时构建会去掉；不要写进 `/*`，同名头会重复。
  * 请求体可能已转给主 Worker，不能再读。抛错时只记录事件名与错误类型，并返回原响应。
  * 钩子里需要更多定位信息的，自己记录固定文字，不要把异常正文写进日志。
  */

@@ -6,11 +6,13 @@
 
 # 规则只按路径生效、不分状态码：缺失的文件要到 Worker 才能得到不缓存的 404，见 wrangler.jsonc 的 run_worker_first。
 
-# Vite 在内容变化时更新文件名，浏览器可直接复用旧地址的资源。脚本、样式与字体不单独收录，搜索引擎渲染页面时照常使用；
-# 以后要被图片搜索收录的图片放到别的目录。
+# X-Robots-Tag 写成 noindex, nofollow 的两处随整站收录开关（src/features/seo/indexing.project.ts）：放开收录后，
+# 构建时由 scripts/build-front.ts 去掉这一行，页面里的图片可以被图片搜索收录。只写 noindex 的几处一直不收录。
+
+# Vite 在内容变化时更新文件名，浏览器可直接复用旧地址的资源。
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
-  X-Robots-Tag: noindex
+  X-Robots-Tag: noindex, nofollow
 
 /og/*
   Cache-Control: public, max-age=86400
@@ -31,4 +33,4 @@
 
 # 许可文件都是 .txt，经 Worker 返回（wrangler.jsonc 的 run_worker_first），整站不收录时由它换成同名的头，不会重复。
 /licenses/*
-  X-Robots-Tag: noindex
+  X-Robots-Tag: noindex, nofollow
