@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   CLOSED_PATHS,
+  importQueueProblems,
   ReleaseError,
   releaseProduction,
   repositoryOf,
@@ -19,6 +20,22 @@ const ENV = { CLOUDFLARE_API_TOKEN: 'secret-token', CLOUDFLARE_ACCOUNT_ID: 'acco
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const PATHS = { ...ENV, RELEASE_PHASE: 'testing', RELEASE_BYPASS: 'hotfix', RELEASE_REASON: 'x' }
 
+/** 构建产物里的配置：导入队列齐全 */
+const LIMITER = {
+  name: 'acme-web-limiter-production',
+  migrations: [
+    { tag: 'rate-limit-v1', new_sqlite_classes: ['RateLimitCounter'] },
+    { tag: 'import-queue-v1', new_sqlite_classes: ['ImportQueue'] },
+  ],
+}
+const COUNTER = {
+  name: 'RATE_LIMITER',
+  class_name: 'RateLimitCounter',
+  script_name: LIMITER.name,
+}
+const QUEUE = { name: 'IMPORT_QUEUE', class_name: 'ImportQueue', script_name: LIMITER.name }
+const MAIN = { durable_objects: { bindings: [COUNTER, QUEUE] } }
+
 /** 记录每一步，全部是假接口。fail：执行到含这段文字的命令就失败；pages：改某些地址的状态码 */
 function fakeIo({
   fail,
@@ -26,6 +43,8 @@ function fakeIo({
   verified = true,
   accounts = false,
   built = true,
+  main = MAIN,
+  limiter = LIMITER,
   health = () => Response.json({ db: { status: 'disabled' } }),
   pages = {},
   headers = {},
@@ -55,6 +74,7 @@ function fakeIo({
     accounts: () => accounts,
     productionUrl: () => URL_,
     exists: () => true,
+    readJson: (path) => (path.includes('/limiter/') ? limiter : main),
     remove: (path) => calls.push(`rm ${path}`),
     temp: (name) => `/tmp/${name}x`,
     dirContains: (_dir, text) => built && [SHA, OLD].includes(text),
@@ -161,6 +181,32 @@ test('部署开始后失败：说明停在哪一步、线上是什么状态、�
       assert.match(error.message, /--commit/)
       return true
     })
+})
+
+test('主程序没绑导入队列、绑错，或计数程序没有建它的迁移：构建后停下，不部署；退回也一样', async () => {
+  assert.deepEqual(importQueueProblems(MAIN, LIMITER), [])
+  const bind = (...bindings) => ({ main: { durable_objects: { bindings } } })
+  for (const [options, message] of [
+    [{ main: {} }, /主程序的 durable_objects/],
+    [bind(COUNTER), /主程序的 durable_objects/],
+    [bind(COUNTER, { ...QUEUE, script_name: 'acme-web-limiter' }), /主程序的 durable_objects/],
+    [bind(COUNTER, QUEUE, { ...QUEUE, name: 'OTHER' }), /主程序的 durable_objects/],
+    [
+      { limiter: { ...LIMITER, migrations: LIMITER.migrations.slice(0, 1) } },
+      /计数程序的 migrations/,
+    ],
+    [{ limiter: { name: LIMITER.name } }, /计数程序的 migrations/],
+  ])
+    for (const commit of [undefined, 'previous']) {
+      const { io, calls } = fakeIo(options)
+      await assert.rejects(release(io, { commit }), (error) => {
+        assert.ok(error instanceof ReleaseError)
+        assert.match(error.message, message)
+        return true
+      })
+      at(calls, 'deploy-web.mjs check-build ')
+      assert.deepEqual(writes(calls), [])
+    }
 })
 
 test('退回旧提交：同样先核对 main 与 CI，在临时检出里用当前的发布工具发布，结束后删除', async () => {

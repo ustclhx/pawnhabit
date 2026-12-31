@@ -111,9 +111,20 @@ assert.equal(status.status, 'ok')
 assert.deepEqual(status.db, { status: 'disabled' })
 assert.ok(status.version && status.front?.version, '健康接口要有主程序与前置的版本')
 
-const imported = await expectStatus('/api/chess/import?platform=lichess&username=Tester', 200)
-assert.equal(JSON.parse(imported.body).games.length, 1, '导入接口没有返回对局')
+// 按用户名导入：计数程序里排队、按访客限次。名字与 IP 只用在这里，最后核对它们没有进日志
+const PLAYER = 'Zqxplayer'
+const VISITORS = ['198.51.100.71', '198.51.100.72']
+const importAs = (ip, expected) =>
+  expectStatus(`/api/chess/import?platform=lichess&username=${PLAYER}`, expected, {
+    headers: { 'cf-connecting-ip': ip },
+  })
 await expectStatus('/api/chess/import?platform=lichess&username=!', 400)
+for (let count = 1; count <= 10; count += 1) {
+  const imported = await importAs(VISITORS[0], 200)
+  if (count === 1) assert.equal(JSON.parse(imported.body).games.length, 1, '导入接口没有返回对局')
+}
+assert.equal(JSON.parse((await importAs(VISITORS[0], 429)).body).error.code, 'RATE_LIMITED')
+await importAs(VISITORS[1], 200)
 
 // 关闭的地址：每个前缀连同下级、各种写法与请求方法都是 404，不露出应用界面
 const closed = CLOSED_ROUTES.flatMap((path) => [path, `${path}/x`])
@@ -153,6 +164,18 @@ assert.deepEqual(failures, [], `主程序日志里有报错：\n${failures.join(
 console.log(
   `[test:accountless] ${open.size} 个公开页、${closed.length + variants.length} 个关闭地址符合预期`,
 )
+
+// 计数程序停掉：导入答 503，不放行，公开页照常
+await site.limiter.stop()
+const offline = await importAs(VISITORS[1], 503)
+assert.equal(JSON.parse(offline.body).error.code, 'CACHE_UNAVAILABLE')
+await expectStatus('/', 200, HTML)
+assert.deepEqual(problems, [], problems.join('\n'))
+assert.match(log, /rate_limit\.unavailable/, '计数程序停掉时没有留下日志')
+for (const text of [log, site.front.log(), site.limiter.log()])
+  for (const secret of [PLAYER, ...VISITORS])
+    assert.ok(!text.toLowerCase().includes(secret.toLowerCase()), '日志里有棋手用户名或访客 IP')
+console.log('[test:accountless] 导入可用、第 11 次限次、计数程序停掉时 503，日志没有用户名和 IP')
 
 // 少了计数绑定仍拒绝启动；此时动态地址都是 500，用静态文件判断就绪
 const directory = localDirectory()

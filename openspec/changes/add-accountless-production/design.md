@@ -122,13 +122,14 @@ server functions 按函数 ID 放行：复用 `PUBLIC_READ_FUNCTIONS` 登记表�
 - `placement` 写 `{ "mode": "off" }`，即不指定运行地区。
 - 保留 `RATE_LIMITER`、`IMPORT_QUEUE`、`version_metadata`、`APP_URL` 与静态资源。
 
-`IMPORT_QUEUE` 等导入队列合并后接上，两种构建用同一份绑定，不加开关：
+`IMPORT_QUEUE` 在两种构建里用同一份绑定，不加开关：
 
-- 生产段的 `durable_objects.bindings` 恰好两条：`RATE_LIMITER` 与 `{ "name": "IMPORT_QUEUE", "class_name": "ImportQueue", "script_name": "pawnhabit-web-limiter-production" }`，都指向同环境的计数程序。`check-wrangler-envs.mjs` 已要求 Durable Object 绑定与顶层一致，漏写会报错；`check-front-worker.mjs` 由导入队列分支补上逐项核对。
-- 计数程序的配置原样用导入队列分支的：迁移在 `rate-limit-v1` 之后追加 `import-queue-v1`。先发计数程序再发主程序的顺序不变，新类先于绑定上线。
-- 生产段的 `observability` 用导入队列分支的写法，带 `redact_query_string: true`，日志里不留棋手用户名。
+- 生产段的 `durable_objects.bindings` 恰好两条：`RATE_LIMITER` 与 `{ "name": "IMPORT_QUEUE", "class_name": "ImportQueue", "script_name": "pawnhabit-web-limiter-production" }`，都指向同环境的计数程序。`check-wrangler-envs.mjs` 要求 Durable Object 绑定与顶层一致，`check-front-worker.mjs` 逐项核对绑定与计数程序的迁移，合并前就会报错。
+- 计数程序的配置与导入队列合并时一致：迁移在 `rate-limit-v1` 之后追加 `import-queue-v1`。先发计数程序再发主程序的顺序不变，新类先于绑定上线。
+- 本机发布脚本在构建之后、部署之前再核对一次产物：主程序恰好绑定一条 `IMPORT_QUEUE`，计数程序的迁移里有 `ImportQueue`，缺一样就停，线上不变。不带账号的提交都在加入队伍之后，退回也不留例外。
+- 生产段的 `observability` 带 `redact_query_string: true`，日志里不留棋手用户名。
 - `accountless-runtime.ts` 的 `importQueues` 与带账号的运行时写法相同：`createCloudflareTurnQueues(env.IMPORT_QUEUE, background)`。
-- `test:accountless` 保留这条绑定，导入用例照常应答；计数程序多一个类，三个程序不变。
+- `test:accountless` 保留这条绑定，用假平台实测：按用户名导入可用，同一访客第 11 次被限次，计数程序停掉时答 503，全部日志里没有用户名和访客 IP。
 
 顶层是本地开发和测试用的，绑定全部保留；`apps/jobs/wrangler.jsonc` 不动。
 

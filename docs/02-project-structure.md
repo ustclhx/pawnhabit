@@ -403,7 +403,7 @@ node scripts/deploy/manual-production.project.mjs                   # 发布当�
 node scripts/deploy/manual-production.project.mjs --commit <提交>    # 发布或退回到指定提交
 ```
 
-脚本只发布已在 `origin/main` 上、且 main 的 CI 已成功的提交，没有绕过参数；目标提交或线上的站带账号时拒绝运行。任一步失败就停下，并写明线上可能处在什么状态。`deploy-production.yml` 要连生产数据库，只用于带账号的站。
+脚本只发布已在 `origin/main` 上、且 main 的 CI 已成功的提交，没有绕过参数；目标提交或线上的站带账号时拒绝运行；构建后主 Worker 没有绑定 `IMPORT_QUEUE`、或计数 Worker 的迁移里没有 `ImportQueue`，也会在部署前停下。任一步失败就停下，并写明线上可能处在什么状态。`deploy-production.yml` 要连生产数据库，只用于带账号的站。
 
 **以后加账号**，网址都不变：
 

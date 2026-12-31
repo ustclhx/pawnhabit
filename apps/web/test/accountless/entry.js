@@ -6,10 +6,10 @@ const GAME = {
   status: 'mate',
   lastMoveAt: 1_790_000_000_000,
   moves: 'e4 e5',
-  pgn: '[White "Tester"]\n[Black "Other"]\n\n1. e4 e5 1-0',
+  pgn: '[White "Zqxplayer"]\n[Black "Other"]\n\n1. e4 e5 1-0',
   winner: 'white',
   players: {
-    white: { user: { id: 'tester', name: 'Tester' } },
+    white: { user: { id: 'zqxplayer', name: 'Zqxplayer' } },
     black: { user: { id: 'other', name: 'Other' } },
   },
 }

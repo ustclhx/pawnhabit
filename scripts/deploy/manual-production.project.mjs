@@ -18,7 +18,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
+import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { isMain } from '../lib/is-main.mjs'
 import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import { checkCi, isOnMainViaGit } from '../production/release-policy.mjs'
@@ -40,6 +40,29 @@ export const CLOSED_PATHS = ['/login', '/account', '/app', '/admin', '/api/auth/
 const CREDENTIALS = ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID']
 
 export class ReleaseError extends Error {}
+
+const IMPORT_QUEUE_CLASS = 'ImportQueue'
+
+/**
+ * 按用户名导入要靠计数程序里的全站队伍：主程序恰好绑定一次，计数程序的迁移里建过这个类。缺一样时线上的导入一律失败。
+ * 核对的是构建产物。不带账号的提交都在加入队伍之后，退回也不需要例外（带账号的旧提交走 deploy-web.mjs，不查这一项）。
+ */
+export function importQueueProblems(main, limiter) {
+  const problems = []
+  const bindings = (main.durable_objects?.bindings ?? []).filter(
+    ({ name, class_name }) => name === 'IMPORT_QUEUE' || class_name === IMPORT_QUEUE_CLASS,
+  )
+  const expected = {
+    name: 'IMPORT_QUEUE',
+    class_name: IMPORT_QUEUE_CLASS,
+    script_name: limiter.name,
+  }
+  if (!limiter.name || !isDeepStrictEqual(bindings, [expected]))
+    problems.push(`主程序的 durable_objects.bindings 应恰好有一条 ${JSON.stringify(expected)}`)
+  if (!limiter.migrations?.some((item) => item.new_sqlite_classes?.includes(IMPORT_QUEUE_CLASS)))
+    problems.push(`计数程序的 migrations 里没有新建 ${IMPORT_QUEUE_CLASS} 的一条`)
+  return problems
+}
 
 /** 目录里任一代码文件含该文本 */
 function dirContains(dir, text) {
@@ -88,6 +111,7 @@ export const defaultIo = {
     parseJsonc(readFileSync(join(target, 'apps/web/wrangler.jsonc'), 'utf8')).env?.production?.vars
       ?.APP_URL ?? '',
   exists: existsSync,
+  readJson: (path) => JSON.parse(readFileSync(path, 'utf8')),
   remove: (path) => rmSync(path, { recursive: true, force: true }),
   temp: (name) => realpathSync(mkdtempSync(join(tmpdir(), name))),
   dirContains,
@@ -191,6 +215,9 @@ async function publish({ root, target, sha, credentials, io }) {
       throw new ReleaseError(`dist/${part} 不是 ${sha} 的构建产物`)
   }
   deployWeb('check-build')
+  const built = (part) => io.readJson(join(web, 'dist', part, 'wrangler.json'))
+  const missing = importQueueProblems(built('server'), built('limiter'))
+  if (missing.length) throw new ReleaseError(`导入队列没有配好，没有部署：${missing.join('；')}`)
 
   // Wrangler 会追加输出，每次发布单独建目录，避免读到上次部署的记录
   const output = io.temp('manual-production-output-')

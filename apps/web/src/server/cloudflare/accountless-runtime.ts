@@ -2,6 +2,7 @@ import type { RequestMetadata } from '@pawnhabit/platform'
 import {
   createCloudflareBackgroundTasks,
   createCloudflareRateLimiter,
+  createCloudflareTurnQueues,
 } from '@pawnhabit/platform/cloudflare'
 import { prerenderRules } from '../../features/marketing/prerender.ts'
 import type { FrontVersion } from '../front-version.ts'
@@ -39,13 +40,18 @@ export function createAccountlessRuntime(
     PVUV_SITES: env.PVUV_SITES,
     INDEXNOW_KEY: env.INDEXNOW_KEY,
   }
+  const background = createCloudflareBackgroundTasks(ctx)
   const db = missingFacade<WebRuntime['db']>('Database')
   return {
     accountless: true,
     // 登录与支付的变量这里没有，读它们的功能都已关闭
     config: config as unknown as WebRuntime['config'],
-    background: createCloudflareBackgroundTasks(ctx),
+    background,
     rateLimiter: createCloudflareRateLimiter(env.RATE_LIMITER),
+    importQueues: {
+      available: true,
+      value: createCloudflareTurnQueues(env.IMPORT_QUEUE, background),
+    },
     requestMeta,
     observability: { enabled: sentryEnabled(env), captureError: captureServerError },
     authPageRules: prerenderRules('cloudflare'),

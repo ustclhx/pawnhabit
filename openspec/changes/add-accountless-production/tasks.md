@@ -37,7 +37,7 @@
 
 ## 7. 验证与交付
 
-- [ ] 7.1 协调者通知后合 origin/main：横幅与生产段（2.6、3.1）随 PR #4 接上，`IMPORT_QUEUE` 等导入队列合并后再接
+- [x] 7.1 合 origin/main，接上横幅、`IMPORT_QUEUE` 与生产段（2.6、3.1）；发布脚本核对导入队列的绑定与迁移
 - [ ] 7.2 运行 check、typecheck、check:deps、check:singletons、test、build、check:worker-budget、check:geo；首页脚本不超过 220,000 B
 - [ ] 7.3 棋类用例 163/163 连续 3 轮
 - [ ] 7.4 跑一遍带账号的 `test:front`、冒烟和本地全量 e2e
