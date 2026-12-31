@@ -12,6 +12,7 @@ vi.mock('@pawnhabit/platform/cloudflare', () => ({
   createCloudflareRequestMetadata: () => ({ requestId: 'entry-request', clientIp: null }),
   createCloudflareBackgroundTasks: () => ({ waitUntil: vi.fn() }),
   createCloudflareRateLimiter: () => ({ limit: vi.fn() }),
+  createCloudflareTurnQueues: () => vi.fn(),
 }))
 vi.mock('./sentry.ts', async (original) => ({
   ...(await original<typeof import('./sentry.ts')>()),
