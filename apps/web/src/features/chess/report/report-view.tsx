@@ -49,7 +49,7 @@ export function ReportView({
               ? `Last ${plural(report.games.length, 'game')}.`
               : `${report.games.length} public Lichess games, analyzed in advance.`}
             {report.skipped > 0 &&
-              ` ${plural(report.skipped, 'game')} left out because we could not analyze ${report.skipped === 1 ? 'it' : 'them'} or ${report.skipped === 1 ? 'it was' : 'they were'} too short.`}
+              ` ${plural(report.skipped, 'game')} left out because ${report.skipped === 1 ? 'it was' : 'they were'} too short or we could not analyze ${report.skipped === 1 ? 'it' : 'them'}.`}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">{actions}</div>

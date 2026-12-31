@@ -215,7 +215,7 @@ export default function ReportWorkspace() {
                     void clear()
                   }}
                 >
-                  Clear all saved data
+                  Clear all saved games and report
                 </Button>
               )}
             </>

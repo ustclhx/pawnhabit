@@ -321,7 +321,7 @@ async function chessComGames(
 }
 
 /** 窗口从第一次请求起算、被拒的不延长，所以等满一个窗口一定可以再用 */
-const VISITOR_LIMITED = `Too many game requests from your connection. Try again in ${defaultRateLimitPolicies.chessImport.periodSeconds / 60} minutes, or paste a PGN now.`
+const VISITOR_LIMITED = `Too many game requests from this internet connection. Try again in ${defaultRateLimitPolicies.chessImport.periodSeconds / 60} minutes, or paste a PGN now.`
 
 /** 取一位玩家最近下完的标准对局 */
 export async function importGames(

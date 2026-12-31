@@ -168,14 +168,17 @@ function refusedStart(fen: string): string | null {
       (sum, count) => sum + Math.max(0, count),
       0,
     )
-    if (pawns + extra > 8) return `${side} has more pieces than a normal game allows`
+    if (pawns + extra > 8)
+      return `${side} has a set of pieces that is not possible in a normal game`
   }
   const chess = new Chess(fen)
   const [mover, waiting] = turn === 'w' ? (['w', 'b'] as const) : (['b', 'w'] as const)
   const king = chess.findPiece({ type: 'k', color: waiting })[0]
   if (king && chess.isAttacked(king, mover))
-    return `${waiting === 'w' ? 'White' : 'Black'} is in check, but it is the other side’s turn`
-  if (Number(half) > 32_767 || Number(full) > 100_000) return 'its move numbers are too high'
+    return waiting === 'w'
+      ? 'White is in check, but it is Black’s turn'
+      : 'Black is in check, but it is White’s turn'
+  if (Number(half) > 32_767 || Number(full) > 100_000) return 'The move numbers are too high'
   return null
 }
 
@@ -194,7 +197,7 @@ export function parseGame(input: string): ParsedGame {
     const message = error instanceof Error ? error.message : ''
     if (message.startsWith('Invalid FEN'))
       throw new PgnError(
-        'The starting position in this PGN is not valid. Check its FEN line, or paste a game with the standard starting position.',
+        'The starting position in this PGN is not valid. Check the [FEN] line, or paste a game with the standard starting position.',
       )
     const move = /Invalid move in PGN: (\S+)/.exec(message)?.[1]
     throw new PgnError(
@@ -215,7 +218,7 @@ export function parseGame(input: string): ParsedGame {
   const refused = refusedStart(first.before)
   if (refused)
     throw new PgnError(
-      `The engine cannot analyze this custom starting position: ${refused}. Paste a game with the standard starting position instead.`,
+      `We cannot analyze this custom starting position. ${refused}. Paste a game with the standard starting position instead.`,
     )
 
   const comments = new Map(chess.getComments().map(({ fen, comment }) => [fen, comment]))

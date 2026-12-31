@@ -109,7 +109,7 @@ export function GameView({
           {choosing ? 'Cancel' : 'Open another game'}
         </Button>
         <Button variant="ghost" onClick={onClear}>
-          Clear all saved data
+          Clear all saved games and report
         </Button>
       </div>
       <div className="grid w-full items-start gap-6 lg:grid-cols-2">
