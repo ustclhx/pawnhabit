@@ -64,7 +64,7 @@
   "pricing_page_subtitle_packs": "One-time credit packs, no subscription required.",
   "pricing_page_save_up_to": "Save up to {percent}%",
   "pricing_page_subscribe_label": "Subscribe to {name}",
-  "pricing_page_note_monthly_only": "Billed monthly",
+  "pricing_page_note_monthly_only": "Monthly billing only",
   "pricing_page_feature_seats": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -93,5 +93,6 @@
   "pricing_preview_subtitle": "PawnHabit is free today. No signup required.",
   "pricing_preview_notice_title": "Not open for purchase yet",
   "pricing_preview_notice_desc": "There is no daily limit today. The prices and free-plan limits below are planned and may change before paid plans open.",
-  "pricing_preview_note_once": "One-time payment"
+  "pricing_preview_note_once": "One-time payment",
+  "pricing_preview_note_monthly": "Billed monthly"
 }

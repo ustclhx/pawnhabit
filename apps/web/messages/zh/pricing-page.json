@@ -64,7 +64,7 @@
   "pricing_page_subtitle_packs": "一次性购买积分包，无需订阅。",
   "pricing_page_save_up_to": "最高省 {percent}%",
   "pricing_page_subscribe_label": "订阅{name}",
-  "pricing_page_note_monthly_only": "按月计费",
+  "pricing_page_note_monthly_only": "仅提供月付",
   "pricing_page_feature_seats": "{count} 个席位",
   "pricing_page_feature_storage": "{count} GB 存储空间",
   "pricing_page_feature_tasks": "{count} 个并行任务",
@@ -75,5 +75,6 @@
   "pricing_preview_subtitle": "PawnHabit 目前免费，不用注册。",
   "pricing_preview_notice_title": "尚未开放购买",
   "pricing_preview_notice_desc": "目前没有每日限额。下面的价格和免费版限额都还是计划，付费套餐开放前可能调整。",
-  "pricing_preview_note_once": "一次性付款"
+  "pricing_preview_note_once": "一次性付款",
+  "pricing_preview_note_monthly": "按月计费"
 }
