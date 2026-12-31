@@ -6,24 +6,15 @@ import {
   type ImpersonationViewer,
   stopAdminImpersonation,
 } from '../admin/impersonation.functions.ts'
+import { afterIdle, IDLE_TIMEOUT_MS } from './after-idle.ts'
 import { timedRead } from './timed-read.ts'
 
 /** 未确认时的重试间隔：逐次加长，之后按最后一项（上限）继续，直到读到结果 */
 export const IMPERSONATION_RETRY_MS = [2_000, 5_000, 15_000, 30_000, 60_000] as const
 /** 单次读取超过这个时间就中止请求、按失败处理（与快速失败同一分支），不留挂住的请求 */
 export const IMPERSONATION_READ_TIMEOUT_MS = 10_000
-/** 浏览器没有空闲回调（Safari）或一直不空闲时，水合后最多等这么久再做首次读取 */
-export const IMPERSONATION_IDLE_TIMEOUT_MS = 2_000
-
-/** 等浏览器空闲（最多 IMPERSONATION_IDLE_TIMEOUT_MS）后执行；返回取消函数 */
-function afterIdle(run: () => void): () => void {
-  if (typeof window.requestIdleCallback === 'function') {
-    const id = window.requestIdleCallback(run, { timeout: IMPERSONATION_IDLE_TIMEOUT_MS })
-    return () => window.cancelIdleCallback(id)
-  }
-  const timer = setTimeout(run, IMPERSONATION_IDLE_TIMEOUT_MS)
-  return () => clearTimeout(timer)
-}
+/** 水合后最多等这么久再做首次读取 */
+export const IMPERSONATION_IDLE_TIMEOUT_MS = IDLE_TIMEOUT_MS
 
 /**
  * 模拟登录横幅是管理员的安全提示。模拟状态属于当前会话，不进根布局加载数据和服务端 HTML

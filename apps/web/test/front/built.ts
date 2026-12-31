@@ -3,9 +3,10 @@ import { request as httpRequest } from 'node:http'
 import { createAuth } from '@pawnhabit/auth'
 import { createDb } from '@pawnhabit/db'
 import { newId } from '@pawnhabit/shared'
+import { type Browser, chromium, type Page, type Route } from '@playwright/test'
 import { createEmailVerificationToken } from 'better-auth/api'
 import postgres from 'postgres'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { inspectPricingHtml, offerPrices } from '../../../../scripts/deploy/pricing-html.mjs'
 import templateConfig from '../../../../template.config.ts'
 import { prerenderedAuthPages } from '../../src/features/marketing/prerender.ts'
@@ -671,6 +672,102 @@ it('分享卡片：两次返回同样的图片，字体取自主 Worker 自己�
   const body = await card()
   expect([body.readUInt32BE(16), body.readUInt32BE(20)]).toEqual([1200, 630])
   expect((await card()).equals(body)).toBe(true)
+})
+
+describe('横幅脚本取不到（features/app-shell/site-banners-loader.tsx，浏览器）', () => {
+  const announcement = `Front ${newId()}`
+  const missing = { status: 404, contentType: 'text/plain', body: 'Not Found' }
+  let browser: Browser
+  let page: Page
+  /** 浏览器打开过几份文档：自动刷新会多一份 */
+  let documents: number
+  let problems: string[]
+
+  beforeAll(async () => {
+    await sql`insert into setting (id,key,value)
+      values (${newId()},'site.announcement',${sql.json(announcement)})`
+    browser = await chromium.launch()
+  })
+  afterAll(() => browser?.close())
+  beforeEach(async () => {
+    page = await browser.newPage()
+    documents = 0
+    problems = []
+    page.on('request', (request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents += 1
+    })
+    // 含没有处理的 Promise 报错
+    page.on('pageerror', (error) => problems.push(error.message))
+  })
+  afterEach(() => page.close())
+
+  const banner = () => page.locator('aside[role="status"]')
+  const heading = () => page.getByRole('heading', { level: 1 })
+  const hydrated = () => page.locator('html[data-hydrated]').waitFor({ state: 'attached' })
+  /** 第一份文档里的横幅脚本按 respond 处理，之后的文档照常；返回第一次请求它的时刻 */
+  const intercept = (respond: (route: Route) => Promise<void>) =>
+    new Promise<void>((requested) => {
+      void page.route(/\/assets\/site-banners-[^/]+\.js$/, async (route) => {
+        if (documents > 1) return route.continue()
+        requested()
+        await respond(route)
+      })
+    })
+
+  it('首次 404、随后恢复：页面自动刷新一次，刷新后横幅出现', async () => {
+    const requested = intercept((route) => route.fulfill(missing))
+    await page.goto(context.url)
+    await requested
+    await banner().filter({ hasText: announcement }).waitFor()
+    expect(documents).toBe(2)
+    expect(problems).toEqual([])
+  })
+
+  it('表单已填：不刷新，填的内容还在，横幅不出现，页面没有报错', async () => {
+    let release = () => {}
+    const filled = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const requested = intercept(async (route) => {
+      await filled
+      await route.fulfill(missing)
+    })
+    await page.goto(context.url)
+    await hydrated()
+    await requested
+    const field = page.locator('form textarea').first()
+    await field.fill('1. e4 e5')
+    const failed = page.waitForResponse((response) => response.url().includes('/site-banners-'))
+    release()
+    expect((await failed).status()).toBe(404)
+    // 要刷新的话在失败当下就会刷新
+    await page.waitForTimeout(2_000)
+    expect(documents).toBe(1)
+    expect(await field.inputValue()).toBe('1. e4 e5')
+    expect(await banner().count()).toBe(0)
+    expect(await heading().isVisible()).toBe(true)
+    expect(problems).toEqual([])
+  })
+
+  it('横幅还在下载时另一分块取不到：照常刷新，刷新后两者都正常', async () => {
+    const requested = intercept(() => new Promise(() => {}))
+    await page.goto(context.url)
+    await hydrated()
+    await requested
+    // 此后第一份文档新请求的脚本都取不到：站内跳转要用的路由分块
+    const failed: string[] = []
+    await page.route(/\/assets\/(?!site-banners-)[^/]+\.js$/, async (route) => {
+      if (documents > 1) return route.continue()
+      failed.push(route.request().url())
+      await route.fulfill(missing)
+    })
+    await page.locator('footer a[href$="/legal/privacy"]').click()
+    await banner().filter({ hasText: announcement }).waitFor()
+    expect(failed.length).toBeGreaterThan(0)
+    expect(documents).toBe(2)
+    expect(await heading().isVisible()).toBe(true)
+    expect(problems).toEqual([])
+  })
 })
 
 describe('主 Worker 故障', () => {

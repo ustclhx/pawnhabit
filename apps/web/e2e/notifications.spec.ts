@@ -63,8 +63,9 @@ test('桌面铃铛：单条标已读、全部标已读、点击跳转、查看�
     if (templateConfig.ui.appLayout === 'sidebar')
       await expect(page.getByTestId('notification-unread')).toHaveCount(0)
 
+    // 链接指向空间设置：每个项目都有，不随功能开关消失
     for (const [title, link] of [
-      ['Fixture linked', `/app/${slug}/usage`],
+      ['Fixture linked', `/app/${slug}/settings`],
       ['Fixture plain', undefined],
       ['Fixture third', undefined],
     ] as const)
@@ -93,7 +94,7 @@ test('桌面铃铛：单条标已读、全部标已读、点击跳转、查看�
 
     // 点一条：标为已读并跳到服务端返回的链接，弹层关闭
     await rows.filter({ hasText: 'Fixture linked' }).getByRole('button').first().click()
-    await expect(page).toHaveURL(new RegExp(`/app/${slug}/usage$`))
+    await expect(page).toHaveURL(new RegExp(`/app/${slug}/settings$`))
     await expect(dialog).toBeHidden()
     await expect(badge).toHaveText('1')
 

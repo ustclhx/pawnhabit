@@ -1,6 +1,27 @@
 import { readFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
 
+// 把 createIsomorphicFn 换成可切换两端的实现：head 的脚本在服务端与浏览器端必须逐条一致，
+// 一端多出或少掉一条，其后的脚本整体错位，水合报 React #418、正文重新渲染。
+const state = vi.hoisted(() => ({ side: 'server' as 'server' | 'client' }))
+vi.mock('@tanstack/react-start', async (original) => ({
+  ...(await original<typeof import('@tanstack/react-start')>()),
+  createIsomorphicFn: () => {
+    type Impl = (...args: unknown[]) => unknown
+    const impl: { server?: Impl; client?: Impl } = {}
+    const fn = Object.assign((...args: unknown[]) => impl[state.side]?.(...args), {
+      server: (f: Impl) => {
+        impl.server = f
+        return fn
+      },
+      client: (f: Impl) => {
+        impl.client = f
+        return fn
+      },
+    })
+    return fn
+  },
+}))
 // 本站不接任何统计。模板的统计配置（站点编号、Cloudflare 令牌）全部填上，根布局也不能输出外发脚本
 vi.mock('../../server/template-config.ts', async (original) => {
   const { templateConfig } = await original<typeof import('../../server/template-config.ts')>()
@@ -18,13 +39,16 @@ vi.mock('../../server/template-config.ts', async (original) => {
 })
 vi.mock('../seo/origin.functions.ts', () => ({ getSeoOrigin: vi.fn() }))
 
+import { baseLocale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
 import { Route } from '../../routes/__root.tsx'
 
-it('配了统计参数，根布局仍只输出一条主题脚本，不加载统计模块', async () => {
-  type Head = NonNullable<typeof Route.options.head>
-  const head = Route.options.head as Head
-  for (const pathname of ['/', '/pricing', '/chess-review', '/app/personal/chat']) {
-    const result = await head({
+type Head = NonNullable<typeof Route.options.head>
+async function headScripts(side: 'server' | 'client', pathname: string) {
+  state.side = side
+  if (side === 'client')
+    vi.stubGlobal('window', { location: new URL(pathname, 'https://acme.example') })
+  try {
+    const result = await (Route.options.head as Head)({
       matches: [{ pathname }],
       loaderData: {
         appUrl: 'https://acme.example',
@@ -32,9 +56,34 @@ it('配了统计参数，根布局仍只输出一条主题脚本，不加载统�
         pvuv: { fallback: 'p1', sites: {} },
       },
     } as unknown as Parameters<Head>[0])
-    const scripts = result?.scripts ?? []
-    expect(scripts, pathname).toHaveLength(1)
-    expect(JSON.stringify(scripts)).not.toMatch(/https?:|"src"/)
+    return (result?.scripts ?? []).map((script) => JSON.stringify(script ?? null))
+  } finally {
+    state.side = 'server'
+    vi.unstubAllGlobals()
+  }
+}
+
+it('配了统计参数，根布局各语言、两端仍只输出同一条主题脚本，不加载统计模块', async () => {
+  try {
+    for (const locale of locales) {
+      overwriteGetLocale(() => locale)
+      for (const pathname of [
+        '/',
+        '/pricing',
+        '/chess-review',
+        '/s/sample/T',
+        '/app/personal/chat',
+        '/admin/users',
+      ]) {
+        const scripts = await headScripts('server', pathname)
+        expect(scripts, `${locale} ${pathname}`).toHaveLength(1)
+        expect(scripts[0]).toMatch(/"children":"[^"]/)
+        expect(scripts[0]).not.toMatch(/https?:|"src"/)
+        expect(await headScripts('client', pathname), `${locale} ${pathname}`).toEqual(scripts)
+      }
+    }
+  } finally {
+    overwriteGetLocale(() => baseLocale)
   }
   const source = readFileSync(new URL('../../routes/__root.tsx', import.meta.url), 'utf8')
   expect(source).not.toMatch(/features\/analytics/)

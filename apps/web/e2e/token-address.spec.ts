@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, type Page, type Route, test } from '@playwright/test'
+import templateConfig from '../../../template.config.ts'
 import { hydrated, message } from './fixtures.ts'
 import { stubTurnstile } from './turnstile.ts'
 
@@ -14,6 +15,11 @@ const SHARE = `/s/sample/${TOKEN}`
 const RESET = `/reset-password?token=${TOKEN}`
 const NESTED = `/login?redirect=${encodeURIComponent(`/accept-invitation?id=${TOKEN}`)}`
 const SENT = 'e2e-beacon-sent'
+/**
+ * 关闭统计的项目：填了三家的配置也不加载任何统计脚本、不上报；地址、来源、文档与表单的断言照常跑。
+ * 本站根布局（routes/__root.tsx）不挂统计组件：只打开 features.analytics 时下面「统计开着」的断言会失败，须先在根布局接回。
+ */
+const analytics = Boolean(templateConfig.features.analytics)
 
 // 与 beacon.min.js 2026.10.1 的入口相同：配置从自己的标签读回、写进全局变量，启动与每次上报前都再读全局变量
 const BEACON = `(() => {
@@ -205,6 +211,14 @@ const markDocument = (page: Page) =>
 const sameDocument = (page: Page) =>
   page.evaluate(() => Boolean((window as Window & { e2eDocument?: boolean }).e2eDocument))
 
+/** 等到这些上报都出现；关闭统计时改为确认一条上报也没有 */
+async function expectReports(all: () => Promise<string>, ...patterns: (string | RegExp)[]) {
+  if (!analytics) return expect((await all()).trim()).toBe('')
+  for (const pattern of patterns)
+    if (typeof pattern === 'string') await expect.poll(all).toContain(pattern)
+    else await expect.poll(all).toMatch(pattern)
+}
+
 /** Cloudflare 与 Clarity 已收到的上报条数 */
 const counts = async (all: () => Promise<string>) => {
   const text = await all()
@@ -234,8 +248,10 @@ async function expectStoppedUntilFullLoad(page: Page, all: () => Promise<string>
   await page.goto('/pricing')
   await hydrated(page)
   expect(await sameDocument(page)).toBe(false)
-  await expect.poll(async () => (await counts(all)).cloudflare).toBeGreaterThan(before.cloudflare)
-  await expect.poll(async () => (await counts(all)).clarity).toBeGreaterThan(before.clarity)
+  if (analytics) {
+    await expect.poll(async () => (await counts(all)).cloudflare).toBeGreaterThan(before.cloudflare)
+    await expect.poll(async () => (await counts(all)).clarity).toBeGreaterThan(before.clarity)
+  } else await expectReports(all)
   expect(await all()).not.toContain(TOKEN)
 }
 
@@ -257,25 +273,42 @@ for (const [name, address] of [
     context,
   }) => {
     const { script, clarity, all } = await setup(page)
+    // 开发服务器的函数编号是 base64url 的 {file, export}，按接口名分别记，别的接口顶替不了
+    const serverFns: { name: string; referer: string | undefined }[] = []
+    page.on('request', async (request) => {
+      const id = new URL(request.url()).pathname.split('/_serverFn/')[1]
+      if (id === undefined) return
+      serverFns.push({
+        name: Buffer.from(id, 'base64url').toString(),
+        referer: (await request.allHeaders()).referer,
+      })
+    })
+    const calls = (name: string) => serverFns.filter((call) => call.name.includes(name)).length
     const response = await page.goto(address)
     expect(response?.headers()['referrer-policy']).toBe('strict-origin')
     const html = await response?.text()
     expect(html).not.toContain('data-cf-beacon')
     await hydrated(page)
-    await expect.poll(all).toContain('"n":"pageview"')
+    await expectReports(all, '"n":"pageview"')
     const touch = (await context.cookies()).find((cookie) => cookie.name === 'pawnhabit_ft')?.value
-    expect(touch).toBeTruthy()
-    expect(touch).not.toContain(TOKEN)
+    if (analytics) {
+      expect(touch).toBeTruthy()
+      expect(touch).not.toContain(TOKEN)
+    } else expect(touch).toBeUndefined()
+
+    // 全站横幅水合后空闲时读公告与代登录状态：从带令牌的页面发出，来源也不带令牌。等两个接口都发出过再离开；
+    // 不限定次数：开发模式的 React 严格模式会把公告的首次读取执行两遍
+    for (const name of ['getAnnouncement', 'getImpersonation'])
+      await expect.poll(() => calls(name), { message: name, timeout: 20_000 }).toBeGreaterThan(0)
+    for (const { referer } of serverFns) expect(referer).not.toContain(TOKEN)
 
     // 站内跳走：这份文档不补脚本；服务端函数仍带完整来源，语言判断不受影响
-    const serverFns: (string | undefined)[] = []
-    page.on('request', async (request) => {
-      if (request.url().includes('/_serverFn/'))
-        serverFns.push((await request.allHeaders()).referer)
-    })
+    serverFns.length = 0
     await navigateToPricing(page)
-    await expect.poll(() => serverFns.length).toBeGreaterThan(0)
-    for (const referer of serverFns) {
+    // 定价页自己不一定读数据（只公开预告价格时）；回到前台会重读公告
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect.poll(() => calls('getAnnouncement')).toBeGreaterThan(0)
+    for (const { referer } of serverFns) {
       expect(new URL(referer ?? '').pathname).not.toBe('/')
       expect(referer).not.toContain(TOKEN)
     }
@@ -288,10 +321,14 @@ for (const [name, address] of [
     await page.evaluate(() => window.location.assign('/legal/privacy'))
     await page.waitForURL('**/legal/privacy')
     await hydrated(page)
-    expect(script.requests).toBe(1)
-    await expect.poll(all).toMatch(/"location":"[^"]*\/legal\/privacy"/)
-    await expect.poll(all).toMatch(/"clarity":"start","at":"[^"]*\/legal\/privacy"/)
-    await expect.poll(all).toMatch(/"u":"[^"]*\/legal\/privacy"/)
+    expect(script.requests).toBe(analytics ? 1 : 0)
+    if (!analytics) expect(clarity.requests).toBe(0)
+    await expectReports(
+      all,
+      /"location":"[^"]*\/legal\/privacy"/,
+      /"clarity":"start","at":"[^"]*\/legal\/privacy"/,
+      /"u":"[^"]*\/legal\/privacy"/,
+    )
     expect(await page.evaluate(() => document.referrer)).toBe(`${new URL(page.url()).origin}/`)
     expect(await all()).not.toContain(TOKEN)
   })
@@ -325,12 +362,12 @@ for (const [name, address] of [
     download.open()
     await hydrated(page)
     expect(await page.evaluate(() => document.referrer)).toBe(`${new URL(page.url()).origin}/`)
-    for (const report of [
+    await expectReports(
+      all,
       /"u":"[^"]*\/legal\/privacy"/,
       /"location":"[^"]*\/legal\/privacy"/,
       /"clarity":"start","at":"[^"]*\/legal\/privacy"/,
-    ])
-      await expect.poll(all).toMatch(report)
+    )
     expect(await all()).not.toContain(TOKEN)
   })
 
@@ -355,14 +392,13 @@ for (const [name, stage] of [
     }
     if (stage === 'clarity-loading') clarity.hold = download.opened
     await page.reload({ waitUntil: 'commit' })
-    await expect.poll(() => script.requests, { timeout: 30_000 }).toBe(1)
+    if (analytics) await expect.poll(() => script.requests, { timeout: 30_000 }).toBe(1)
     if (stage !== 'hydrating') {
       await hydrated(page)
-      await expect.poll(all).toMatch(/"location":"[^"]*\/pricing"/)
-      await expect.poll(() => clarity.requests).toBe(1)
+      await expectReports(all, /"location":"[^"]*\/pricing"/)
+      if (analytics) await expect.poll(() => clarity.requests).toBe(1)
     }
-    if (stage === 'started')
-      await expect.poll(all).toMatch(/"clarity":"start","at":"[^"]*\/pricing"/)
+    if (stage === 'started') await expectReports(all, /"clarity":"start","at":"[^"]*\/pricing"/)
 
     await markDocument(page)
     const popped = page.waitForEvent('console', (message) => message.text() === 'e2e-popstate')
@@ -382,8 +418,7 @@ test('脚本已启动的普通页，站内只把查询参数换成带令牌的�
   const { all } = await setup(page)
   await page.goto('/pricing')
   await hydrated(page)
-  await expect.poll(all).toMatch(/"location":"[^"]*\/pricing"/)
-  await expect.poll(all).toMatch(/"clarity":"start","at":"[^"]*\/pricing"/)
+  await expectReports(all, /"location":"[^"]*\/pricing"/, /"clarity":"start","at":"[^"]*\/pricing"/)
   await markDocument(page)
   await navigate(page, `/pricing?token=${TOKEN}`)
   expect(page.url()).toContain(TOKEN)
@@ -408,8 +443,8 @@ test('普通页带着 ?token= 打开（预渲染页的 HTML 里有脚本）：�
   )
   await page.goto(`/?token=${TOKEN}`)
   await hydrated(page)
-  expect(script.requests).toBe(1)
-  await expect.poll(all).toContain('"n":"pageview"')
+  expect(script.requests).toBe(analytics ? 1 : 0)
+  await expectReports(all, '"n":"pageview"')
   await hide(page)
   expect(await all()).not.toContain('"location"')
   expect(await all()).not.toContain(TOKEN)
@@ -425,12 +460,12 @@ test('普通页快速后退到分享页又前进、停在原页：Clarity 停掉
   await navigateToPricing(page)
   await page.reload()
   await hydrated(page)
-  await expect.poll(all).toMatch(/"clarity":"more","at":"[^"]*\/pricing"/)
+  await expectReports(all, /"clarity":"more","at":"[^"]*\/pricing"/)
   const state = () =>
     page.evaluate(
       () => (window as unknown as { __clarityState: { active: boolean } }).__clarityState,
     )
-  expect((await state()).active).toBe(true)
+  if (analytics) expect((await state()).active).toBe(true)
   // 在同一次 popstate 里就前进，页面来不及渲染分享页
   await page.evaluate(
     () =>
@@ -452,7 +487,8 @@ test('普通页快速后退到分享页又前进、停在原页：Clarity 停掉
   const count = async () => (await all()).match(/"clarity"/g)?.length
   const before = await count()
   await page.waitForTimeout(1500)
-  expect(await state()).toEqual({ active: false, pending: 0 })
+  if (analytics) expect(await state()).toEqual({ active: false, pending: 0 })
+  else expect(await state()).toBeUndefined()
   expect(await count()).toBe(before)
   expect(await all()).not.toContain(TOKEN)
 })
@@ -487,8 +523,11 @@ for (const [name, address, api, account] of [
     await navigateToPricing(page)
     await page.reload()
     await hydrated(page)
-    await expect.poll(all).toMatch(/"location":"[^"]*\/pricing"/)
-    await expect.poll(all).toMatch(/"clarity":"start","at":"[^"]*\/pricing"/)
+    await expectReports(
+      all,
+      /"location":"[^"]*\/pricing"/,
+      /"clarity":"start","at":"[^"]*\/pricing"/,
+    )
 
     await markDocument(page)
     await page.evaluate(() => history.back())

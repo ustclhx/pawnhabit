@@ -106,7 +106,7 @@ pawnhabit/
 前置没有数据库、会话与主 Worker 的密钥，静态页不受主 Worker 配置错误影响（`public-site-availability`）。插件的 `worker.fetch` 在主 Worker 里，
 静态页命中时不会执行，不能承担这类规则。Node 自托管没有前置，也不经过这两个钩子。
 旧文件 `apps/web/src/server/project-gate.ts` 与 `staticFirst` 已取消；旧文件还在时 `pnpm build` 会停下并写明怎么迁移（`apps/web/scripts/old-project-gate.ts`）。
-构建后在本机看访客看到的站点：`pnpm --filter @pawnhabit/web preview:front`；`pnpm --filter @pawnhabit/web test:front` 在构建产物上测前置与主 Worker（需要 Docker，数据库、密钥与模型都是临时的，不连外部服务）。
+构建后在本机看访客看到的站点：`pnpm --filter @pawnhabit/web preview:front`；`pnpm --filter @pawnhabit/web test:front` 在构建产物上测前置与主 Worker（需要 Docker 与 Playwright 的 Chromium，数据库、密钥与模型都是临时的，不连外部服务）。
 
 **服务端函数守卫** `apps/web/src/server/server-fn-guard.ts`：`start.ts` 的最后一个请求中间件，只处理框架判定为
 server function 的请求（`handlerType === 'serverFn'`），Cloudflare 与 Node 入口行为一致。不带框架头 `x-tsr-serverFn: true`
@@ -210,7 +210,7 @@ Nightly 的端到端测试和自托管都直接启动 Vite，不会运行那些�
 |---|---|---|
 | `hydration` | `'eager'`（默认）/ `'after-paint'` | `after-paint` 去掉 modulepreload，水合入口在首次内容绘制后才下载；首帧更早，可交互稍晚 |
 | `criticalCss` | `'full'`（默认）/ `'used'` | `used` 每页只内联本页 DOM 用到的规则（另保留全部 `@font-face`、`.dark`、`:has()`、`::before`/`::after` 以外的伪元素规则，以及条件与本页 `<html>` 属性相符的 `:root[...]`/`:lang()` 规则），完整样式表首帧后加载；项目可在 `apps/web/scripts/critical-css.project.mjs` 追加保留规则 |
-| `homeScriptGzipBudget` | `null`（默认）/ 字节数 | 首页客户端静态闭包 gzip 合计上限，超出时 `pnpm build` 失败；同时把首页闭包中的 zod schema 从警告升为失败 |
+| `homeScriptGzipBudget` | `null`（默认）/ 字节数 | 首页自动下载的脚本 gzip 合计上限，超出时 `pnpm build` 失败。水合闭包、水合闭包加上空闲后加载的全站横幅（`site-banners-loader.tsx`）各算一次，两个数都打印、都不得超出；新增空闲后自动加载的模块要登记到 `check-home-bundle.mjs` 的 `IDLE_SOURCES`。设了数字时同时把首页闭包中的 zod schema 从警告升为失败 |
 
 构建后处理（`apps/web/scripts/inline-critical-css.mjs` + `marketing-html.mjs`）逐页比对改写前后 head 中的 title、meta、
 canonical、alternate、图标与 JSON-LD，不一致即构建失败。开启 `used` 后用

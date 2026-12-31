@@ -161,6 +161,9 @@ jobs:
       - name: Check internal link graph
         if: needs.changes.outputs.mode == 'full'
         run: pnpm --filter @pawnhabit/web check:links
+      # test:front 里横幅脚本取不到的用例要在真实浏览器里跑
+      - uses: ./.github/actions/install-chromium
+        if: needs.changes.outputs.mode == 'full'
       # 前置与主 Worker 的行为（docs/ci.md §3）：复用上面的生产构建产物，用 Docker 起一次性 Postgres，不连外部服务
       - name: Test front and main Workers on the build
         if: needs.changes.outputs.mode == 'full'

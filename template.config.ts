@@ -57,7 +57,8 @@ export default defineTemplateConfig({
     // 与 billing.enabled 二选一，同时打开会报错
     pricingPreview: true,
     // 预渲染营销页的首屏关键路径（docs/02-project-structure.md §3）：
-    // after-paint 首帧后再加载水合脚本；used 只内联本页用到的样式；预算为首页水合要下载的全部脚本 gzip 合计上限（字节）
+    // after-paint 首帧后再加载水合脚本；used 只内联本页用到的样式；预算为首页自动下载的全部脚本 gzip 合计上限（字节），
+    // 含水合脚本与水合后空闲时加载的全站横幅
     performance: { hydration: 'after-paint', criticalCss: 'used', homeScriptGzipBudget: 220000 },
     // 数据背书：只填真实可查的数值与来源，模板不提供示例数字；items 为空时区块不渲染。例如
     // items: [{ value: '12,000+', label: { en: 'Registered users', zh: '注册用户' } }],

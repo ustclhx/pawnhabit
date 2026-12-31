@@ -24,6 +24,7 @@ import {
 } from '@pawnhabit/db'
 import { expect, test } from '@playwright/test'
 import { eq } from 'drizzle-orm'
+import templateConfig from '../../../template.config.ts'
 import { actionDb, actor, offlineProviderTransport } from './billing-actions-helper.ts'
 import {
   adminMessage,
@@ -79,6 +80,7 @@ for (const realSubmission of [true, false])
       ? 'real customer refund submission saves contact and rejects duplicates'
       : 'offline partial admin approval preserves money until callback',
     async ({ page }) => {
+      test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有退款')
       const db = actionDb()
       try {
         const email = `refund-actions-${randomUUID()}@example.com`
@@ -287,6 +289,7 @@ for (const realSubmission of [true, false])
 test('offline browser cancel and resume call real services without minting credits', async ({
   page,
 }) => {
+  test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有订阅')
   const db = actionDb()
   try {
     const email = `subscription-actions-${randomUUID()}@example.com`

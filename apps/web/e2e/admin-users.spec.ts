@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { capture, grant, hold } from '@pawnhabit/credits'
 import { DEFAULT_FREE_FEATURES } from '@pawnhabit/entitlements'
 import { expect, type Page, test } from '@playwright/test'
+import templateConfig from '../../../template.config.ts'
 import { actionDb, actor } from './billing-actions-helper.ts'
 import {
   adminMessage,
@@ -220,7 +221,9 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
     }
     const result = await checkout(page, target.slug)
     expect(result.rejected).toBe(true)
-    expect(result.message).toContain('Sensitive actions')
+    // 关闭计费时结账与退款入口先按「不存在」拒绝，走不到代登录检查；注销账号照常检查
+    const billingRefusal = templateConfig.billing.enabled ? 'Sensitive actions' : 'Not Found'
+    expect(result.message).toContain(billingRefusal)
     const refundAndDeletion = await page.evaluate(
       async ({ slug, userId }) => {
         const refundSource = '/src/features/billing/refund.functions.ts'
@@ -252,7 +255,7 @@ test('模拟登录横幅、退出与双重身份审计，真实结账及其他�
       { slug: target.slug, userId: target.userId },
     )
     expect(refundAndDeletion).toEqual([
-      expect.stringContaining('Sensitive actions'),
+      expect.stringContaining(billingRefusal),
       expect.stringContaining('Sensitive actions'),
     ])
     expect(
@@ -355,12 +358,35 @@ test('空间详情展示积分、重叠订阅，并恢复原 owner 的访问', a
       .getByRole('link', { name: 'Recoverable workspace' })
       .and(page.locator(`a[href$="/admin/workspaces/${workspaceId}"]`))
       .click()
-    await expect(page.locator('strong').filter({ hasText: 'Overlapping period' })).toHaveCount(2)
-    // 按字段名找到对应的值，整格精确比较：「100」「1,000」不能满足「10」
-    await expect(detailValue(page, adminMessage('admin_held_credits'))).toHaveText('10')
-    await expect(detailValue(page, adminMessage('admin_credit_debt'))).toHaveText('10')
-    await expect(page.getByRole('heading', { name: 'Credit batches' })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Recent credit ledger' })).toBeVisible()
+    // 订阅随计费、积分随积分开关出现；恢复空间不受影响。先等详情出现，后面的「没有」才算数
+    await expect(detailValue(page, adminMessage('admin_id'))).toHaveText(workspaceId)
+    if (templateConfig.billing.enabled)
+      await expect(page.locator('strong').filter({ hasText: 'Overlapping period' })).toHaveCount(2)
+    else {
+      // 数据库里有订阅记录，关闭计费时也不显示
+      await expect(
+        page.getByRole('heading', {
+          name: adminMessage('admin_subscriptions_and_overlapping_periods'),
+        }),
+      ).toHaveCount(0)
+      await expect(page.getByText(adminMessage('admin_overlapping_period'))).toHaveCount(0)
+    }
+    if (templateConfig.credits.enabled) {
+      // 按字段名找到对应的值，整格精确比较：「100」「1,000」不能满足「10」
+      await expect(detailValue(page, adminMessage('admin_held_credits'))).toHaveText('10')
+      await expect(detailValue(page, adminMessage('admin_credit_debt'))).toHaveText('10')
+      await expect(page.getByRole('heading', { name: 'Credit batches' })).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'Recent credit ledger' })).toBeVisible()
+    } else {
+      // 同样有积分与流水，关闭积分时余额、批次、流水与调整入口都不显示
+      for (const label of ['admin_available_credits', 'admin_held_credits', 'admin_credit_debt'])
+        await expect(detailValue(page, adminMessage(label))).toHaveCount(0)
+      for (const heading of ['admin_credit_batches', 'admin_recent_credit_ledger'])
+        await expect(page.getByRole('heading', { name: adminMessage(heading) })).toHaveCount(0)
+      await expect(
+        page.getByRole('main').getByRole('link', { name: adminMessage('admin_adjust_credits') }),
+      ).toHaveCount(0)
+    }
     await page
       .getByRole('checkbox', { name: 'I confirm restoring this workspace', exact: true })
       .check()

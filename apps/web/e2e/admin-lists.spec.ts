@@ -4,6 +4,7 @@ import { grant } from '@pawnhabit/credits'
 import { createDb } from '@pawnhabit/db'
 import { readLocalEnv } from '@pawnhabit/db/worktree-env'
 import { expect, type Page, test } from '@playwright/test'
+import templateConfig from '../../../template.config.ts'
 import {
   adminMessage,
   fixtureDb,
@@ -40,6 +41,8 @@ async function expectNoRawValues(page: Page, scope = page.locator('main')) {
   for (const raw of RAW_ENUMS) expect(text, `页面出现了程序值 ${raw}`).not.toContain(raw)
   expect(text).not.toMatch(ISO_TIME)
 }
+
+const { billing, credits } = templateConfig
 
 async function adminWithPayments(page: Page) {
   const sql = fixtureDb()
@@ -87,63 +90,78 @@ test('付款列表按邮箱搜索、按金额排序并导出表格，操作记�
   test.slow()
   const fixture = await adminWithPayments(page)
   try {
-    await page.goto('/admin/billing')
-    await hydrated(page)
-    await page
-      .getByLabel(adminMessage('admin_list_search'), { exact: true })
-      .fill(fixture.payerEmail)
-    await page.getByRole('button', { name: adminMessage('admin_apply'), exact: true }).click()
-    await expect(page).toHaveURL(/[?&]q=/)
-    const table = page.getByRole('table', { name: adminMessage('admin_payments') })
-    const rows = table.locator('tbody tr')
-    await expect(rows).toHaveCount(3)
-    for (const row of await rows.all()) await expect(row).toContainText(fixture.payerEmail)
-    // 付款时间一列是「月-日 时:分」
-    const times = await table.locator('tbody tr td:nth-child(2)').allInnerTexts()
-    for (const time of times) expect(time.trim()).toMatch(ADMIN_TIME)
-    await expect(table).toContainText(adminMessage('admin_label_kind_one_time'))
-    await expect(table).toContainText(adminMessage('admin_label_payment_succeeded'))
-    await expectNoRawValues(page)
+    if (billing.enabled) {
+      await page.goto('/admin/billing')
+      await hydrated(page)
+      await page
+        .getByLabel(adminMessage('admin_list_search'), { exact: true })
+        .fill(fixture.payerEmail)
+      await page.getByRole('button', { name: adminMessage('admin_apply'), exact: true }).click()
+      await expect(page).toHaveURL(/[?&]q=/)
+      const table = page.getByRole('table', { name: adminMessage('admin_payments') })
+      const rows = table.locator('tbody tr')
+      await expect(rows).toHaveCount(3)
+      for (const row of await rows.all()) await expect(row).toContainText(fixture.payerEmail)
+      // 付款时间一列是「月-日 时:分」
+      const times = await table.locator('tbody tr td:nth-child(2)').allInnerTexts()
+      for (const time of times) expect(time.trim()).toMatch(ADMIN_TIME)
+      await expect(table).toContainText(adminMessage('admin_label_kind_one_time'))
+      await expect(table).toContainText(adminMessage('admin_label_payment_succeeded'))
+      await expectNoRawValues(page)
 
-    // 点金额表头：先从大到小，再点从小到大
-    const amountHeader = table.getByRole('button', { name: adminMessage('admin_payment_amount') })
-    await amountHeader.click()
-    await expect(page).toHaveURL(/sort=amount\.desc/)
-    await expect(rows.first()).toContainText('$25.00')
-    await expect(rows.last()).toContainText('$9.00')
-    await amountHeader.click()
-    await expect(page).toHaveURL(/sort=amount\.asc/)
-    await expect(rows.first()).toContainText('$9.00')
+      // 点金额表头：先从大到小，再点从小到大
+      const amountHeader = table.getByRole('button', { name: adminMessage('admin_payment_amount') })
+      await amountHeader.click()
+      await expect(page).toHaveURL(/sort=amount\.desc/)
+      await expect(rows.first()).toContainText('$25.00')
+      await expect(rows.last()).toContainText('$9.00')
+      await amountHeader.click()
+      await expect(page).toHaveURL(/sort=amount\.asc/)
+      await expect(rows.first()).toContainText('$9.00')
 
-    // 编号不在列表里，在这一行的详情面板里：本地付款编号与空间编号
-    await expect(table).not.toContainText(fixture.payments[1] ?? '')
-    await rows.first().getByRole('button', { name: fixture.payerEmail }).click()
-    const panel = page.getByRole('dialog', { name: fixture.payerEmail })
-    await expect(panel).toContainText(
-      `${adminMessage('admin_list_record_id')}${fixture.payments[1]}`,
-    )
-    await expect(panel).toContainText(
-      `${adminMessage('admin_list_workspace_id')}${fixture.payerWorkspace}`,
-    )
-    await expect(panel).toContainText(adminMessage('admin_label_kind_one_time'))
-    await page.keyboard.press('Escape')
-    await expect(panel).toHaveCount(0)
+      // 编号不在列表里，在这一行的详情面板里：本地付款编号与空间编号
+      await expect(table).not.toContainText(fixture.payments[1] ?? '')
+      await rows.first().getByRole('button', { name: fixture.payerEmail }).click()
+      const panel = page.getByRole('dialog', { name: fixture.payerEmail })
+      await expect(panel).toContainText(
+        `${adminMessage('admin_list_record_id')}${fixture.payments[1]}`,
+      )
+      await expect(panel).toContainText(
+        `${adminMessage('admin_list_workspace_id')}${fixture.payerWorkspace}`,
+      )
+      await expect(panel).toContainText(adminMessage('admin_label_kind_one_time'))
+      await page.keyboard.press('Escape')
+      await expect(panel).toHaveCount(0)
 
-    // 导出：按当前搜索与排序下载，带 BOM，写一条操作记录
-    const downloading = page.waitForEvent('download')
-    await page.getByRole('button', { name: adminMessage('admin_list_export'), exact: true }).click()
-    const download = await downloading
-    expect(download.suggestedFilename()).toMatch(/^orders-\d{4}-\d{2}-\d{2}\.csv$/)
-    const content = await readFile((await download.path()) ?? '', 'utf8')
-    expect(content.charCodeAt(0)).toBe(0xfeff)
-    const lines = content.slice(1).trim().split('\r\n')
-    expect(lines).toHaveLength(4)
-    expect(lines[1]).toContain(fixture.payerEmail)
-    expect(lines[1]).toContain('$9.00')
-    expect(lines[1]).toContain(adminMessage('admin_label_kind_one_time'))
-    const [audit] = await fixture.sql`
+      // 导出：按当前搜索与排序下载，带 BOM，写一条操作记录
+      const downloading = page.waitForEvent('download')
+      await page
+        .getByRole('button', { name: adminMessage('admin_list_export'), exact: true })
+        .click()
+      const download = await downloading
+      expect(download.suggestedFilename()).toMatch(/^orders-\d{4}-\d{2}-\d{2}\.csv$/)
+      const content = await readFile((await download.path()) ?? '', 'utf8')
+      expect(content.charCodeAt(0)).toBe(0xfeff)
+      const lines = content.slice(1).trim().split('\r\n')
+      expect(lines).toHaveLength(4)
+      expect(lines[1]).toContain(fixture.payerEmail)
+      expect(lines[1]).toContain('$9.00')
+      expect(lines[1]).toContain(adminMessage('admin_label_kind_one_time'))
+      const [audit] = await fixture.sql`
       select meta from audit_log where actor_user_id=${fixture.account.id} and action='admin.export' order by created_at desc limit 1`
-    expect(audit?.meta).toMatchObject({ rows: 3, truncated: false })
+      expect(audit?.meta).toMatchObject({ rows: 3, truncated: false })
+    } else {
+      // 没有付款列表：从用户列表导出，同样写一条操作记录
+      await page.goto(`/admin/users?q=${encodeURIComponent(fixture.payerEmail)}`)
+      await hydrated(page)
+      const downloading = page.waitForEvent('download')
+      await page
+        .getByRole('button', { name: adminMessage('admin_list_export'), exact: true })
+        .click()
+      const content = await readFile((await (await downloading).path()) ?? '', 'utf8')
+      expect(content.charCodeAt(0)).toBe(0xfeff)
+      expect(content).toContain(fixture.payerEmail)
+    }
 
     await page.goto(`/admin/audit?actor=${fixture.account.id}`)
     const log = page.getByRole('table', { name: adminMessage('admin_audit_log') })
@@ -154,6 +172,7 @@ test('付款列表按邮箱搜索、按金额排序并导出表格，操作记�
     await expectNoRawValues(page)
 
     // 积分页：来源与状态是文字徽标
+    if (!credits.enabled) return
     const url = readLocalEnv('DATABASE_URL')
     if (!url) throw new Error('Missing isolated worktree database')
     const db = createDb({ connectionString: url })
@@ -198,13 +217,21 @@ test('手机宽度的后台列表是两行卡片、不横向滑动，可排序�
 
     // 每个后台列表：表格换成卡片，整页不横向溢出
     const lists = [
-      ['/admin/billing', 'admin_payments'],
-      ['/admin/billing/purchases?status=all', 'admin_one_time_purchases'],
-      ['/admin/billing/subscriptions', 'admin_subscriptions'],
-      ['/admin/billing/refunds', 'admin_refund_requests'],
-      ['/admin/billing/webhooks', 'admin_webhook_events'],
+      ...(billing.enabled
+        ? ([
+            ['/admin/billing', 'admin_payments'],
+            ['/admin/billing/purchases?status=all', 'admin_one_time_purchases'],
+            ['/admin/billing/subscriptions', 'admin_subscriptions'],
+            ['/admin/billing/refunds', 'admin_refund_requests'],
+            ['/admin/billing/webhooks', 'admin_webhook_events'],
+          ] as const)
+        : []),
       ['/admin/audit', 'admin_audit_log'],
-      [`/admin/credits?workspaceId=${fixture.payerWorkspace}`, 'admin_credit_batches'],
+      ...(credits.enabled
+        ? ([
+            [`/admin/credits?workspaceId=${fixture.payerWorkspace}`, 'admin_credit_batches'],
+          ] as const)
+        : []),
     ] as const
     for (const [path, label] of lists) {
       await page.goto(path)
@@ -217,6 +244,7 @@ test('手机宽度的后台列表是两行卡片、不横向滑动，可排序�
       ).toBe(true)
     }
 
+    if (!billing.enabled) return
     // 付款：卡片上方选排序列与方向，与桌面表头同一个 sort 参数
     await page.goto(`/admin/billing?q=${encodeURIComponent(fixture.payerEmail)}`)
     await hydrated(page)

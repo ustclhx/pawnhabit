@@ -13,6 +13,8 @@ import { localePath, otherLocales } from './locales.ts'
 import { pricingArea, routePricing, SUBSCRIPTION_CATALOG } from './pricing-catalog.ts'
 import { stubTurnstile } from './turnstile.ts'
 
+const hasPricingPage = templateConfig.billing.enabled || templateConfig.marketing.pricingPreview
+
 test('默认公开页面 head 不加载 PostHog 或 Cloudflare beacon，保留首屏主题脚本', async ({
   page,
 }) => {
@@ -22,8 +24,8 @@ test('默认公开页面 head 不加载 PostHog 或 Cloudflare beacon，保留�
   })
   // 带前缀的地址只取实际启用的语言（关多语言时其他前缀返回 404）
   const prefixed = otherLocales.slice(0, 1).map((locale) => localePath(locale, '/pricing'))
-  // 关闭计费的项目没有定价页
-  const pricing = templateConfig.billing.enabled ? ['/pricing', ...prefixed] : []
+  // 关闭计费又没有预告价格表的项目没有定价页
+  const pricing = hasPricingPage ? ['/pricing', ...prefixed] : []
   for (const pathname of ['/', ...pricing, '/legal/privacy']) {
     const response = await page.goto(pathname)
     expect(response?.status()).toBe(200)
@@ -38,6 +40,11 @@ test('默认公开页面 head 不加载 PostHog 或 Cloudflare beacon，保留�
 })
 
 test('首触 Cookie 只写一次，注册后绑定到用户，账号归因可查', async ({ page, context }) => {
+  // 本站根布局（routes/__root.tsx）不挂统计组件：只打开开关本用例会失败，须先在根布局接回
+  test.skip(
+    !templateConfig.features.analytics,
+    'features.analytics 已关闭且根布局没有接统计组件，不写首触 Cookie',
+  )
   const sql = fixtureDb()
   const email = `attribution-${randomUUID()}@example.com`
   try {
@@ -60,6 +67,25 @@ test('首触 Cookie 只写一次，注册后绑定到用户，账号归因可查
       select a.source, a.medium, a.landing_path from user_attribution a
       join "user" u on u.id = a.user_id where u.email = ${email}`
     expect(row).toEqual({ source: 'chatgpt', medium: 'geo', landing_path: '/pricing' })
+  } finally {
+    await sql.end()
+  }
+})
+
+test('关闭统计时不写首触 Cookie，注册后没有归因记录', async ({ page, context }) => {
+  test.skip(Boolean(templateConfig.features.analytics), 'features.analytics 已开启')
+  const sql = fixtureDb()
+  const email = `no-attribution-${randomUUID()}@example.com`
+  try {
+    await page.goto('/pricing?utm_source=chatgpt&utm_medium=geo')
+    await hydrated(page)
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    await register(page, email)
+    expect((await context.cookies()).map((cookie) => cookie.name)).not.toContain('pawnhabit_ft')
+    const rows = await sql`
+      select a.user_id from user_attribution a join "user" u on u.id = a.user_id where u.email = ${email}`
+    expect(rows).toHaveLength(0)
   } finally {
     await sql.end()
   }
@@ -97,11 +123,11 @@ test('答案页结论置顶并输出 FAQ 结构化数据，进入站点地图', 
   expect(await (await request.get('/sitemap.xml')).text()).toContain('/guides/is-it-free</loc>')
 })
 
-test('定价页有站点导航，CTA 未登录经登录页；首页 CTA 到注册；404 有回导航', async ({ page }) => {
+test('定价页有站点导航，CTA 未登录经登录页；首页入口可用；404 有回导航', async ({ page }) => {
   // 固定的有订阅目录：购买入口必须出现，不取决于本地库里有什么
   await routePricing(page, () => SUBSCRIPTION_CATALOG)
-  // 关闭计费的项目没有定价页，直接看首页
-  await page.goto(templateConfig.billing.enabled ? '/pricing' : '/')
+  // 关闭计费又没有预告价格表的项目没有定价页，直接看首页
+  await page.goto(hasPricingPage ? '/pricing' : '/')
   await expect(page.locator('header nav')).toBeVisible()
   await expect(page.locator('footer')).toBeVisible()
   if (templateConfig.billing.enabled) {
@@ -119,10 +145,11 @@ test('定价页有站点导航，CTA 未登录经登录页；首页 CTA 到注�
     await expect(page).toHaveURL(/\/login/)
   }
   await page.goto('/')
-  const hrefs = await page
-    .locator('#pricing a, section a[href$="/register"]')
-    .evaluateAll((links) => links.map((link) => link.getAttribute('href')))
-  expect(hrefs).toContain('/register')
+  // 本站首页的入口是免注册的棋局导入：点示例对局直接进入复盘页
+  await hydrated(page)
+  await page.locator('a[href^="/chess-review?sample="]').first().click()
+  await expect(page).toHaveURL(/\/chess-review(?:\?|$)/)
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
   const missing = await page.goto('/no-such-page')
   expect(missing?.status()).toBe(404)
   await expect(page.getByRole('link', { name: 'Back to home' })).toHaveAttribute('href', '/')
