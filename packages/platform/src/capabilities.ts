@@ -50,7 +50,7 @@ export interface KeyValueStore {
   delete(key: string): Promise<void>
 }
 
-export type RateLimitPolicy = 'auth' | 'ai' | 'api' | 'shareCard' | 'admin-mcp'
+export type RateLimitPolicy = 'auth' | 'ai' | 'api' | 'shareCard' | 'admin-mcp' | 'chessImport'
 export type RateLimitPolicies = Readonly<
   Record<RateLimitPolicy, { readonly limit: number; readonly periodSeconds: number }>
 >
@@ -62,6 +62,7 @@ export const defaultRateLimitPolicies: RateLimitPolicies = {
   api: { limit: 60, periodSeconds: 60 },
   shareCard: { limit: 30, periodSeconds: 60 },
   'admin-mcp': { limit: 120, periodSeconds: 60 },
+  chessImport: { limit: 10, periodSeconds: 600 },
 }
 
 export interface RateLimiter {

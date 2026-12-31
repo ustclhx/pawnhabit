@@ -24,6 +24,15 @@ describe('本地演示的运行时', () => {
     }
   })
 
+  it('导入棋局不需要数据库，照常可用', async () => {
+    const { importQueues, rateLimiter } = runtime()
+    await expect(rateLimiter.limit('chessImport', 'key')).resolves.toEqual({ success: true })
+    if (!importQueues?.available) throw new Error('演示没有装配导入队伍')
+    await expect(importQueues.value('lichess').take('ticket', 1_000)).resolves.toEqual({
+      state: 'ready',
+    })
+  })
+
   it('平时登录留下的 Cookie 也按未登录处理，不去取库', async () => {
     const { db, auth } = runtime()
     const headers = new Headers({ cookie: 'better-auth.session_token=token.signature' })

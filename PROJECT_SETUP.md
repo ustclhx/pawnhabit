@@ -26,7 +26,7 @@
 ### 需要提供
 
 - [ ] Postgres（app / migrator / readonly 账号；Neon TLS 直连或自建库的 Tunnel / Workers VPC）
-- [ ] Workers：pawnhabit-web、pawnhabit-web-front（前置，公开域名在它上面）、pawnhabit-web-limiter（登录与 AI 等限流的计数，没有公开入口）、pawnhabit-jobs（production 使用 -production 后缀）
+- [ ] Workers：pawnhabit-web、pawnhabit-web-front（前置，公开域名在它上面）、pawnhabit-web-limiter（登录与 AI 等限流的计数、导入棋局的全站排队，没有公开入口）、pawnhabit-jobs（production 使用 -production 后缀）
 - [ ] Hyperdrive：提供数据库 app 账号连接串，为 HYPERDRIVE（关缓存）和 HYPERDRIVE_CACHED（开缓存）准备计划列出的配置
 - [ ] 邮件：本地 EMAIL_TRANSPORT=log 不需要凭据；线上二选一——cloudflare（wrangler email sending enable <域名>，不需要密钥，发给任意收件人需 Workers Paid，newsletter 不能走）或 resend（验证发件域名，配 RESEND_API_KEY）
 - [ ] 域名 / DNS 与 Cloudflare 部署账号。核对 apps/web/wrangler.jsonc 的 APP_URL、apps/web/wrangler.front.jsonc 的 routes 和 CI 的 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID

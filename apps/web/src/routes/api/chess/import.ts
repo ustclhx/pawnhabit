@@ -1,9 +1,10 @@
 import { isAppError, toErrorResponse } from '@pawnhabit/shared'
 import { log } from '@pawnhabit/shared/log'
 import { createFileRoute } from '@tanstack/react-router'
-import { importGames } from '../../../features/chess/import/import.server.ts'
+import { importDeps, importGames } from '../../../features/chess/import/import.server.ts'
+import { getWebRuntime } from '../../../server/runtime.ts'
 
-// 导入代理：浏览器不直接访问对局平台，由这里排队、限速、过滤后转给页面。不读数据库、不存结果
+// 导入代理：浏览器不直接访问对局平台，由这里按访客限次、全站排队、过滤后转给页面。不读数据库、不存结果
 export const Route = createFileRoute('/api/chess/import')({
   server: {
     handlers: {
@@ -12,7 +13,11 @@ export const Route = createFileRoute('/api/chess/import')({
         const headers = { 'cache-control': 'no-store' }
         try {
           return Response.json(
-            await importGames(searchParams.get('platform'), searchParams.get('username') ?? ''),
+            await importGames(
+              searchParams.get('platform'),
+              searchParams.get('username') ?? '',
+              importDeps(getWebRuntime()),
+            ),
             { headers },
           )
         } catch (error) {

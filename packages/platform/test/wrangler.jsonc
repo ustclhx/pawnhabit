@@ -5,7 +5,13 @@
   "compatibility_flags": ["nodejs_compat"],
   "kv_namespaces": [{ "binding": "CACHE", "id": "platform-test" }],
   "durable_objects": {
-    "bindings": [{ "name": "RATE_LIMITER", "class_name": "RateLimitCounter" }]
+    "bindings": [
+      { "name": "RATE_LIMITER", "class_name": "RateLimitCounter" },
+      { "name": "IMPORT_QUEUE", "class_name": "ImportQueue" }
+    ]
   },
-  "migrations": [{ "tag": "rate-limit-v1", "new_sqlite_classes": ["RateLimitCounter"] }]
+  "migrations": [
+    { "tag": "rate-limit-v1", "new_sqlite_classes": ["RateLimitCounter"] },
+    { "tag": "import-queue-v1", "new_sqlite_classes": ["ImportQueue"] }
+  ]
 }
