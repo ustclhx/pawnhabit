@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { test } from 'node:test'
 import {
   CloudflareApiError,
@@ -173,7 +174,14 @@ function flaky(drops, { fake = fakeCloudflare(), error = reset } = {}) {
 
 test('a dropped read is sent again and each retry prints only the error code', async () => {
   const fake = () => fakeCloudflare({ kv: [{ id: 'k', title: 'cache' }] })
-  const once = flaky(1, { fake: fake() })
+  // 异常消息里放进请求内容，重试提示不能带出来
+  const once = flaky(1, {
+    fake: fake(),
+    error: () =>
+      new TypeError('fetch failed for /accounts/acct?token=tok secret-body', {
+        cause: { code: 'ECONNRESET' },
+      }),
+  })
   assert.deepEqual(await once.client.list('kv'), [{ id: 'k', name: 'cache' }])
   assert.deepEqual(once.sent, ['GET', 'GET'])
   assert.deepEqual(once.waits, [1_000])
@@ -196,10 +204,108 @@ test('three drops report the original error', async () => {
   assert.equal(lines.length, 2)
 })
 
-test('a retry never outlives the time the caller has left', async () => {
-  const { client, sent } = flaky(1)
+test('no retry when the time left would not cover the wait', async () => {
+  const { client, sent, waits, lines } = flaky(1)
   await assert.rejects(client.currentDeployment('web', { timeoutMs: 500 }), /ECONNRESET/)
   assert.equal(sent.length, 1)
+  assert.deepEqual([waits, lines], [[], []])
+})
+
+test('a wait that runs past the deadline sends nothing more', async () => {
+  let clock = 0
+  let calls = 0
+  const client = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    now: () => clock,
+    sleep: async () => {
+      clock += 1_101
+    },
+    log: () => {},
+    fetch: async () => {
+      calls += 1
+      throw reset()
+    },
+  })
+  await assert.rejects(client.currentDeployment('web', { timeoutMs: 1_100 }), {
+    message: 'Worker 部署 列表失败：请求超时',
+  })
+  assert.equal(calls, 1)
+})
+
+const KINDS = ['kv', 'r2', 'queue', 'hyperdrive']
+const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+for (const stage of ['response', 'body'])
+  test(`every resource list send is cut at 15 seconds while waiting for the ${stage}`, {
+    timeout: 5_000,
+  }, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    for (const kind of KINDS) {
+      const signals = []
+      const client = createCloudflareApi({
+        token: 'tok',
+        accountId: 'acct',
+        sleep: async () => {},
+        log: () => {},
+        fetch: async (_input, { signal }) => {
+          signals.push(signal)
+          const aborted = new Promise((_resolve, reject) =>
+            signal.addEventListener('abort', () => reject(signal.reason)),
+          )
+          if (stage === 'response') {
+            if (signals.length === 1) throw reset()
+            return aborted
+          }
+          return { ok: true, status: 200, json: () => aborted }
+        },
+      })
+      const failed = assert.rejects(client.list(kind), /请求超时/)
+      const sends = stage === 'response' ? 3 : 1
+      for (let i = 0; i < 3; i += 1) {
+        await settle()
+        t.mock.timers.tick(15_000)
+      }
+      await failed
+      // 已经收到响应后读正文超时不重发
+      assert.equal(signals.length, sends, kind)
+    }
+  })
+
+test('a redirect is reported as the status received and is not followed or resent', async (t) => {
+  const hits = []
+  const server = createServer((request, response) => {
+    hits.push(request.url)
+    if (request.url === '/target') return request.socket.destroy()
+    response.writeHead(302, { location: '/target' }).end()
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const lines = []
+  const client = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    base: `http://127.0.0.1:${server.address().port}`,
+    sleep: async () => {},
+    log: (line) => lines.push(line),
+  })
+  for (const run of [() => client.currentDeployment('web'), () => client.list('kv')]) {
+    hits.length = 0
+    await assert.rejects(run(), /HTTP 302/)
+    assert.equal(hits.length, 1)
+  }
+  assert.deepEqual(lines, [])
+})
+
+test('client-side error codes are sent once without a retry line', async () => {
+  for (const code of ['UND_ERR_INVALID_ARG', 'UND_ERR_DESTROYED', 'EACCES']) {
+    const { client, sent, waits, lines } = flaky(1, {
+      error: () => new TypeError('fetch failed', { cause: { code } }),
+    })
+    await assert.rejects(client.list('kv'), new RegExp(code))
+    assert.equal(sent.length, 1, code)
+    assert.deepEqual([waits, lines], [[], []])
+  }
 })
 
 test('HTTP statuses, bad bodies, writes and non-network errors are sent once', async () => {
