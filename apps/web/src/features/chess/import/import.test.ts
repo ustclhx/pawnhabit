@@ -13,6 +13,7 @@ import {
   GAME_LIMIT,
   importGames,
   LIMITS,
+  TIMER_SLACK_MS,
 } from './import.server.ts'
 import { CLEANUP_MS, PlatformQueue } from './queue.server.ts'
 
@@ -468,9 +469,66 @@ const withClock = (line: TurnQueue, now: () => number) => {
   return { 'chess.com': queue, lichess: queue }
 }
 
-it('访客一轮到就断开，也来得及中止请求、记冷却、收尾', () => {
-  expect(LIMITS.workMs + TURN_TIMEOUT_MS + CLEANUP_MS).toBeLessThanOrEqual(BACKGROUND_MS)
+it('访客一轮到就断开，中止晚触发、记冷却、收尾、让位都用满时限，也在后台上限之内', () => {
+  expect(
+    LIMITS.workMs + TIMER_SLACK_MS + TURN_TIMEOUT_MS + CLEANUP_MS + TURN_TIMEOUT_MS,
+  ).toBeLessThan(BACKGROUND_MS)
 })
+
+it.each([
+  ['对方一直不答', null, 'SOURCE_TIMEOUT'],
+  ['最后一刻收到 429，记冷却也慢、正文关不掉', 429, 'RATE_LIMITED'],
+])(
+  '访客一轮到就断开，%s：计时器晚触发、让位送得慢，仍在后台上限内让位',
+  async (_, status, code) => {
+    const memory = createMemoryTurnQueues()('chess.com')
+    // 调用要近 3 秒才送达；断开满 30 秒后还没送达的，平台会丢掉
+    const deliver = async (send: () => unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, TURN_TIMEOUT_MS - 1))
+      if (Date.now() > BACKGROUND_MS) return
+      await send()
+    }
+    let cooledAt = 0
+    let leftAt = 0
+    const line: TurnQueue = {
+      take: memory.take,
+      coolDown: (ms) =>
+        deliver(() => {
+          cooledAt = Date.now()
+          return memory.coolDown(ms)
+        }),
+      leave: (ticket) =>
+        void deliver(() => {
+          leftAt = Date.now()
+          memory.leave(ticket)
+        }),
+    }
+    const stuck = new ReadableStream({ cancel: () => new Promise(() => {}) })
+    const api = {
+      ...deps(
+        slowly([11_000, status ? LIMITS.workMs - 11_001 : 60_000], (url, init) =>
+          url.endsWith('/archives')
+            ? chessComMonths(url, init)
+            : new Response(stuck, { status: status ?? 200 }),
+        ),
+      ),
+      queues: createQueues(() => line),
+    }
+    const failed = expect(importGames('chess.com', 'tester', api)).rejects.toMatchObject({ code })
+    await vi.advanceTimersByTimeAsync(LIMITS.workMs - 2)
+    // 同步处理近 5 秒：时间走了，计时器没触发
+    vi.setSystemTime(Date.now() + TIMER_SLACK_MS - 1)
+    await vi.advanceTimersByTimeAsync(2)
+    expect(leftAt).toBe(0)
+    await vi.advanceTimersByTimeAsync(2 * TURN_TIMEOUT_MS + CLEANUP_MS)
+    await failed
+    expect(leftAt).toBeGreaterThan(LIMITS.workMs + TIMER_SLACK_MS)
+    expect(leftAt).toBeLessThan(BACKGROUND_MS)
+    expect(cooledAt > 0).toBe(status === 429)
+    // 不用等占用到期：没有冷却时下一位马上轮到
+    expect((await memory.take('next', 1_000)).state).toBe(status ? 'cooling' : 'ready')
+  },
+)
 
 it('请求都很慢：到总时限就中止并让位，不再发下一次；主程序的时钟不走也一样', async () => {
   const line = createMemoryTurnQueues()('chess.com')
@@ -483,10 +541,11 @@ it('请求都很慢：到总时限就中止并让位，不再发下一次；主�
     status: 504,
   })
   await vi.advanceTimersByTimeAsync(LIMITS.workMs - 1)
-  expect(api.calls.map(({ init }) => init?.signal?.aborted)).toEqual([false, false, false])
+  expect(api.calls.map(({ init }) => init?.signal?.aborted)).toEqual([false, false])
   expect((await line.take('next', 1_000)).state).toBe('waiting')
   await vi.advanceTimersByTimeAsync(1)
   await slow
+  expect(api.calls).toHaveLength(2)
   expect(api.calls.at(-1)?.init?.signal?.aborted).toBe(true)
   expect(await line.take('next', 1_000)).toEqual({ state: 'ready' })
   expect(vi.getTimerCount()).toBe(0)

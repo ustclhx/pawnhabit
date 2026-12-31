@@ -33,12 +33,16 @@ const USER_AGENT = 'PawnHabit/1.0 (+https://pawnhabit.com; one request at a time
  * （https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil ，2026-12-31 核对）
  */
 export const BACKGROUND_MS = 30_000
-/** 留给让位送达的时间 */
-const LEAVE_MS = 1_000
-/** 从取号算起，对外请求最晚到什么时候：之后还要记冷却、收尾、让位，访客一轮到就断开也要来得及做完 */
-const WORK_MS = BACKGROUND_MS - TURN_TIMEOUT_MS - CLEANUP_MS - LEAVE_MS
 /** 计时器晚执行的余量：同步处理时计时器不会触发，到点的中止要等它结束 */
-const TIMER_SLACK_MS = 5_000
+export const TIMER_SLACK_MS = 5_000
+/** 各步都用满时，离后台上限还留多少 */
+const SPARE_MS = 1_000
+/**
+ * 从取号算起，对外请求最晚到什么时候。访客一轮到就断开也要来得及做完，所以从后台上限里依次减去：
+ * 中止晚触发、记冷却、收尾、让位（记冷却与让位各是一次排队调用），再留一点余量
+ */
+const WORK_MS =
+  BACKGROUND_MS - TIMER_SLACK_MS - TURN_TIMEOUT_MS - CLEANUP_MS - TURN_TIMEOUT_MS - SPARE_MS
 
 export const LIMITS: QueueLimits = {
   waitMs: 30_000,
