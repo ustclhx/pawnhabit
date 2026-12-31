@@ -39,11 +39,12 @@ export function budgetViolation(
   scope?: string,
 ): string | null
 export const IDLE_SOURCES: readonly RegExp[]
-export function idleEntries(clientDir: string): string[]
+export function idleEntries(clientDir: string, accounts?: boolean): string[]
 export function automaticScripts(
   clientDir: string,
   hydration: readonly string[],
+  accounts?: boolean,
 ): { files: string[]; gzipBytes: number }
 export function readPerformanceOptions(
   distDir: string,
-): { prerender?: boolean; homeScriptGzipBudget?: number | null } | null
+): { prerender?: boolean; accounts?: boolean; homeScriptGzipBudget?: number | null } | null

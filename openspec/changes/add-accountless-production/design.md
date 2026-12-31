@@ -94,7 +94,8 @@ server functions 按函数 ID 放行：复用 `PUBLIC_READ_FUNCTIONS` 登记表�
 ### 3. 登录类静态页和页面请求
 
 - `prerender.ts`：`auth.enabled` 为 `false` 时登录类清单为空。构建和 `check-auth-html.mjs` 用同一份清单，多出一份就构建失败。
-- 公告与代登录横幅由另一分支改成空闲后加载。合并它之后，在 `__root.tsx` 的加载入口处判断开关，关闭时不加载模块、不发请求。
+- 公告与代登录横幅在水合后空闲时加载。`__root.tsx` 按 `auth.enabled` 决定挂不挂，关闭时不加载模块、不发请求。打包器认不出这个判断是固定值，仍会另出横幅脚本，所以浏览器正式构建里由 `scripts/client-accounts.ts` 把加载入口换成空组件，做法同 `client-pricing-mode.ts`。
+- 首页包检查按构建时写下的开关核对：带账号时必须找到横幅脚本并计入预算，不带账号时产物里有它就失败。
 - 公开页指向 `/login`、`/register`、`/app` 的链接由现有链接检查按死链拦截（本站已是 `enforce`）。
 - 404 页与兜底错误页在账号关闭时一律回首页，服务端和浏览器得到同一个地址，不产生水合错误。
 - 多语言站点关账号时，`localizeRequest` 不读会话，只按地址定语言。
@@ -120,6 +121,14 @@ server functions 按函数 ID 放行：复用 `PUBLIC_READ_FUNCTIONS` 登记表�
 - 去掉 `r2_buckets`、`kv_namespaces`、`hyperdrive`、`queues` 及 `R2_*` 变量。
 - `placement` 写 `{ "mode": "off" }`，即不指定运行地区。
 - 保留 `RATE_LIMITER`、`IMPORT_QUEUE`、`version_metadata`、`APP_URL` 与静态资源。
+
+`IMPORT_QUEUE` 等导入队列合并后接上，两种构建用同一份绑定，不加开关：
+
+- 生产段的 `durable_objects.bindings` 恰好两条：`RATE_LIMITER` 与 `{ "name": "IMPORT_QUEUE", "class_name": "ImportQueue", "script_name": "pawnhabit-web-limiter-production" }`，都指向同环境的计数程序。`check-wrangler-envs.mjs` 已要求 Durable Object 绑定与顶层一致，漏写会报错；`check-front-worker.mjs` 由导入队列分支补上逐项核对。
+- 计数程序的配置原样用导入队列分支的：迁移在 `rate-limit-v1` 之后追加 `import-queue-v1`。先发计数程序再发主程序的顺序不变，新类先于绑定上线。
+- 生产段的 `observability` 用导入队列分支的写法，带 `redact_query_string: true`，日志里不留棋手用户名。
+- `accountless-runtime.ts` 的 `importQueues` 与带账号的运行时写法相同：`createCloudflareTurnQueues(env.IMPORT_QUEUE, background)`。
+- `test:accountless` 保留这条绑定，导入用例照常应答；计数程序多一个类，三个程序不变。
 
 顶层是本地开发和测试用的，绑定全部保留；`apps/jobs/wrangler.jsonc` 不动。
 

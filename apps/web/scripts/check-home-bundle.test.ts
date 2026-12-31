@@ -38,7 +38,7 @@ function fixture(files: Record<string, string>) {
 }
 
 /** 以给定预算运行整个检查脚本，返回错误输出 */
-function runCheck(root: string, homeScriptGzipBudget: number) {
+function runCheck(root: string, homeScriptGzipBudget: number, accounts?: boolean) {
   const client = join(root, 'dist/client')
   mkdirSync(join(root, 'dist/.build'), { recursive: true })
   mkdirSync(client, { recursive: true })
@@ -46,7 +46,7 @@ function runCheck(root: string, homeScriptGzipBudget: number) {
   cpSync(join(root, 'assets'), join(client, 'assets'), { recursive: true })
   writeFileSync(
     join(root, 'dist/.build/marketing-performance.json'),
-    JSON.stringify({ prerender: true, homeScriptGzipBudget }),
+    JSON.stringify({ prerender: true, homeScriptGzipBudget, accounts }),
   )
   const script = fileURLToPath(new URL('./check-home-bundle.mjs', import.meta.url))
   return spawnSync(process.execPath, [script, client], { encoding: 'utf8' }).stderr
@@ -280,9 +280,13 @@ describe('首页包检查', () => {
     expect(all.gzipBytes).toBeGreaterThan(hydrationGzipBytes)
     expect(runCheck(root, all.gzipBytes - 1)).toContain('含空闲后加载的横幅')
     expect(runCheck(root, all.gzipBytes)).not.toContain('超出预算')
+    // 不带账号的站没有横幅：留着它的脚本就失败，去掉后不再要求有
+    expect(runCheck(root, 1_000_000, false)).toContain('不带账号的站不该有')
 
     rmSync(root, { recursive: true, force: true })
     expect(runCheck(fixture({ ...pages, ...banners }), 1_000_000)).toContain('IDLE_SOURCES')
+    rmSync(dir, { recursive: true, force: true })
+    expect(runCheck(fixture(pages), 1_000_000, false)).not.toMatch(/IDLE_SOURCES|不该有/)
   })
 
   it('加载器内联脚本中的入口路径也计入首页闭包', () => {

@@ -210,7 +210,7 @@ Nightly 的端到端测试和自托管都直接启动 Vite，不会运行那些�
 |---|---|---|
 | `hydration` | `'eager'`（默认）/ `'after-paint'` | `after-paint` 去掉 modulepreload，水合入口在首次内容绘制后才下载；首帧更早，可交互稍晚 |
 | `criticalCss` | `'full'`（默认）/ `'used'` | `used` 每页只内联本页 DOM 用到的规则（另保留全部 `@font-face`、`.dark`、`:has()`、`::before`/`::after` 以外的伪元素规则，以及条件与本页 `<html>` 属性相符的 `:root[...]`/`:lang()` 规则），完整样式表首帧后加载；项目可在 `apps/web/scripts/critical-css.project.mjs` 追加保留规则 |
-| `homeScriptGzipBudget` | `null`（默认）/ 字节数 | 首页自动下载的脚本 gzip 合计上限，超出时 `pnpm build` 失败。水合闭包、水合闭包加上空闲后加载的全站横幅（`site-banners-loader.tsx`）各算一次，两个数都打印、都不得超出；新增空闲后自动加载的模块要登记到 `check-home-bundle.mjs` 的 `IDLE_SOURCES`。设了数字时同时把首页闭包中的 zod schema 从警告升为失败 |
+| `homeScriptGzipBudget` | `null`（默认）/ 字节数 | 首页自动下载的脚本 gzip 合计上限，超出时 `pnpm build` 失败。水合闭包、水合闭包加上空闲后加载的全站横幅（`site-banners-loader.tsx`）各算一次，两个数都打印、都不得超出；新增空闲后自动加载的模块要登记到 `check-home-bundle.mjs` 的 `IDLE_SOURCES`。不带账号的站没有横幅，只算水合闭包。设了数字时同时把首页闭包中的 zod schema 从警告升为失败 |
 
 构建后处理（`apps/web/scripts/inline-critical-css.mjs` + `marketing-html.mjs`）逐页比对改写前后 head 中的 title、meta、
 canonical、alternate、图标与 JSON-LD，不一致即构建失败。开启 `used` 后用
@@ -389,6 +389,7 @@ WebAssembly 在 `script-src` 加 `'wasm-unsafe-eval'`，不要用范围更大的
 - 正式部署只有前置、主 Worker 和计数 Worker，不需要 Postgres、Hyperdrive、KV、R2、队列、jobs 和登录密钥。
 - 只开放 `apps/web/src/server/accountless-routes.project.ts` 的 `PUBLIC_ROUTES`；登录、账号、工作区、后台及它们的接口一律 404。新增路由要在这个文件里归类，漏了时单元测试会指出是哪条。
 - `/api/health` 返回 200 和 `db.status: "disabled"`。
+- 根布局不挂公告与代登录横幅，浏览器正式构建里也没有它们的脚本（`apps/web/scripts/client-accounts.ts`）。
 - 计费、积分、AI、插件等依赖账号或数据库的功能要一起关掉，没关时类型检查和构建会报错并列出全部冲突项。
 - 账号代码与测试都保留：本地端到端测试在开发服务器里打开账号（`apps/web/e2e/accounts-fixture.ts`），合并前还会用打开账号的正式构建跑一遍（[CI](ci.md#3-任务拆分与缓存)）。
 

@@ -10,11 +10,11 @@
 - [x] 2.3 增加零库运行时，按开关调整 `env.ts`；测试账号打开时逐项缺失仍拒绝启动
 - [x] 2.4 健康接口返回 `disabled`，带账号与演示的返回不变
 - [x] 2.5 登录类预渲染清单为空；404 与错误页回首页；多语言处理不读会话
-- [ ] 2.6 横幅分支合并后，在根布局加载入口按开关跳过
+- [x] 2.6 横幅分支合并后，在根布局加载入口按开关跳过
 
 ## 3. 生产配置与检查脚本
 
-- [ ] 3.1 `wrangler.jsonc` 生产段去掉不用的绑定与变量，`placement` 写 `off`
+- [x] 3.1 `wrangler.jsonc` 生产段去掉不用的绑定与变量，`placement` 写 `off`
 - [x] 3.2 从目标提交读取开关的公用函数；旧提交按带账号处理，读不出即停止
 - [x] 3.3 `check-wrangler-envs.mjs` 双向核对，测试多绑与漏绑
 - [x] 3.4 `resources.mjs`、`deploy-web.mjs`、`wait-healthy.mjs`、`verify-activation.mjs` 按开关处理 jobs 与健康状态，带账号的现有断言不放宽
@@ -37,7 +37,7 @@
 
 ## 7. 验证与交付
 
-- [ ] 7.1 协调者通知后合一次 origin/main，接上横幅、`IMPORT_QUEUE` 与生产段（2.6、3.1 在此之后做）
+- [ ] 7.1 协调者通知后合 origin/main：横幅与生产段（2.6、3.1）随 PR #4 接上，`IMPORT_QUEUE` 等导入队列合并后再接
 - [ ] 7.2 运行 check、typecheck、check:deps、check:singletons、test、build、check:worker-budget、check:geo；首页脚本不超过 220,000 B
 - [ ] 7.3 棋类用例 163/163 连续 3 轮
 - [ ] 7.4 跑一遍带账号的 `test:front`、冒烟和本地全量 e2e

@@ -5,6 +5,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { accountsEnabled } from '../deploy/accounts.mjs'
 import { entryFixture } from '../lib/entry-fixture.mjs'
 import { checkRelease } from './check-release.mjs'
 import {
@@ -30,6 +32,17 @@ const versionMetadata = { binding: 'CF_VERSION_METADATA' }
 
 const wrangler = (app) =>
   parseJsonc(readFileSync(new URL(`../../apps/${app}/wrangler.jsonc`, import.meta.url), 'utf8'))
+
+/** 本站带不带账号：真实配置按它核对 */
+const accounts = accountsEnabled(fileURLToPath(new URL('../../', import.meta.url)))
+
+/** 带账号时的 web 配置：本站不带账号、生产段没有数据库等绑定时，照顶层补齐，带账号的规则仍按完整要求核对 */
+const webWithAccounts = () => {
+  const config = wrangler('web')
+  for (const key of ['r2_buckets', 'kv_namespaces', 'hyperdrive', 'queues'])
+    config.env.production[key] ??= structuredClone(config[key])
+  return config
+}
 
 /**
  * 跨环境规则用的完整独立 web 夹具（顶层、staging、production 齐全），不读本仓库配置：
@@ -79,7 +92,9 @@ test('JSONC parser keeps // inside strings and drops comments and trailing comma
 })
 
 test('real web and jobs configs keep production aligned with staging', () => {
-  for (const app of ['web', 'jobs']) assert.deepEqual(checkEnvs(app, wrangler(app)), [])
+  for (const app of ['web', 'jobs'])
+    assert.deepEqual(checkEnvs(app, wrangler(app), { accounts }), [])
+  assert.deepEqual(checkEnvs('web', webWithAccounts()), [])
 })
 
 test('不带账号的站：生产多出账号用的绑定、少了还要用的绑定都报错；带账号时照旧要求齐全', () => {
@@ -155,11 +170,11 @@ test('production drift, staging reuse and forbidden vars are reported', () => {
 
 test('a project without staging compares production bindings with the top level', () => {
   for (const app of ['web', 'jobs']) {
-    const config = wrangler(app)
+    const config = app === 'web' ? webWithAccounts() : wrangler(app)
     delete config.env.staging
     assert.deepEqual(checkEnvs(app, config), [])
   }
-  const config = wrangler('web')
+  const config = webWithAccounts()
   delete config.env.staging
   config.env.production.kv_namespaces = []
   config.env.production.vars.AI_FAULT_INJECTION = 'enabled'
@@ -172,7 +187,7 @@ test('a project without staging compares production bindings with the top level'
   assert.ok(problems.includes('web: production must not set AI_FAULT_INJECTION'))
   assert.ok(!problems.some((line) => /staging is missing|env\.staging/.test(line)))
   // 不带预发时版本元数据绑定照样逐环境检查：production 漏声明 CF_VERSION_METADATA 要失败（drop-derived-staging 1.7）
-  const noVersion = wrangler('web')
+  const noVersion = webWithAccounts()
   delete noVersion.env.staging
   delete noVersion.env.production.version_metadata
   assert.deepEqual(checkEnvs('web', noVersion), [
@@ -310,7 +325,10 @@ test('check-wrangler-envs fails on a config that cannot be parsed instead of pas
     }
     // 读不出带不带账号时停下，不按其中一种猜
     assert.throws(() => wranglerEnvProblems(root), /读不出 template\.config\.ts 的 auth\.enabled/)
-    await writeFile(join(root, 'template.config.ts'), 'export default { auth: {} }')
+    await writeFile(
+      join(root, 'template.config.ts'),
+      `export default { auth: { enabled: ${accounts} } }`,
+    )
     assert.deepEqual(wranglerEnvProblems(root), [])
     await writeFile(join(root, 'apps/web/wrangler.jsonc'), '{ "name": "web", ')
     assert.match(
@@ -750,7 +768,7 @@ test('pvuv vars: PVUV_SITES must parse, PVUV_SITE must be one id, staging and pr
     assert.equal(web.env[environment].vars.PVUV_SITE, '')
     assert.equal(web.env[environment].vars.PVUV_SITES, '')
   }
-  assert.deepEqual(checkEnvs('web', web), [])
+  assert.deepEqual(checkEnvs('web', web, { accounts }), [])
 })
 
 test('UI_PREVIEW opens /dev/ui in development and staging only (add-ui-design-system D6)', () => {

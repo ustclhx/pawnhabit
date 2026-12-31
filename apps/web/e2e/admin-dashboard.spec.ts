@@ -153,6 +153,8 @@ test('种子数据下数字与图表与汇总一致，7 / 30 / 90 天切换，�
       const onRequest = (request: Request) => {
         const id = request.url().split('/_serverFn/')[1] ?? ''
         if (!Buffer.from(id, 'base64url').toString().includes('getImpersonation')) return
+        // 只认概况页发出的：注册后的上一页也会读一次，随导航中止，不是要等的那笔
+        if (new URL(request.headers().referer ?? 'about:blank').pathname !== '/admin') return
         page.off('request', onRequest)
         const onFinished = async (done: Request) => {
           if (done !== request) return
@@ -403,6 +405,7 @@ test('指标读取失败时只有指标区块报错，可重试；侧栏与公�
   if (!registered) throw new Error('概况没有读到待处理登记项')
   if (templateConfig.billing.enabled)
     expect(registered).toContain(adminMessage('admin_pending_refunds'))
+  else expect(registered).not.toContain(adminMessage('admin_pending_refunds'))
   const pending = page.getByRole('list', { name: adminMessage('admin_dashboard_pending') })
   await expect(pending).toHaveCount(registered.length > 0 ? 1 : 0)
   for (const label of registered) await expect(pending.getByText(label)).toBeVisible()

@@ -106,11 +106,10 @@
       "observability": { "enabled": true, "head_sampling_rate": 1, "traces": { "enabled": false } },
       "workers_dev": false,
       "preview_urls": false,
-      // 占位值：合并前放行，发布前拦住。按数据库所在地区从 scripts/deploy/placement-regions.json 取实测过的地区填上。
-      "placement": { "region": "configure:database-region" },
+      // 没有数据库，不指定运行地区：主 Worker 就在访客附近运行
+      "placement": { "mode": "off" },
 
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
-      "r2_buckets": [{ "binding": "FILES", "bucket_name": "pawnhabit-files-production" }],
       "vars": {
         "SENTRY_ENVIRONMENT": "production",
         "PLAUSIBLE_DOMAIN": "",
@@ -119,18 +118,8 @@
         "PVUV_SITE": "",
         "PVUV_SITES": "",
         "APP_URL": "https://pawnhabit.com",
-        "AI_TEXT_EGRESS": "direct",
-        "R2_ACCOUNT_ID": "",
-        "R2_FILES_BUCKET": "pawnhabit-files-production"
+        "AI_TEXT_EGRESS": "direct"
       },
-      "kv_namespaces": [{ "binding": "CACHE", "id": "00000000000000000000000000000003" }],
-      "hyperdrive": [
-        // 模板生产资源已于 2026-10-18 拆除（docs/07 §0）：KV 与 Hyperdrive 为占位 ID，
-        // 部署前由 pnpm deploy:resources 按约定名称解析（add-deploy-autoprovision 1.5）。
-        { "binding": "HYPERDRIVE", "id": "00000000000000000000000000000004" },
-        { "binding": "HYPERDRIVE_CACHED", "id": "00000000000000000000000000000005" }
-      ],
-
       "durable_objects": {
         "bindings": [
           {
@@ -138,12 +127,6 @@
             "class_name": "RateLimitCounter",
             "script_name": "pawnhabit-web-limiter-production"
           }
-        ]
-      },
-      "queues": {
-        "producers": [
-          { "binding": "EMAIL_QUEUE", "queue": "pawnhabit-email-production" },
-          { "binding": "EVENTS_QUEUE", "queue": "pawnhabit-events-production" }
         ]
       }
     }

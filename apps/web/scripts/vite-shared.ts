@@ -24,6 +24,7 @@ import {
 import { PROJECT_PRICING_PREVIEW } from '../src/features/marketing/pricing-preview.project.ts'
 import { assertPricingPreview } from '../src/features/marketing/pricing-preview.ts'
 import { bundlerRuntimeMap } from './bundler-runtime-map.ts'
+import { clientAccounts } from './client-accounts.ts'
 import { clientAnalytics } from './client-analytics.ts'
 import { clientPricingMode } from './client-pricing-mode.ts'
 import { clientPureSchemas } from './client-pure-schemas.ts'
@@ -102,6 +103,7 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
     publicReadFunctionIds(),
     ...(target === 'node' ? [nodePluginRegistry()] : []),
     clientTemplateConfig(templateConfigFile, templateConfig, { everywhere: demo }),
+    clientAccounts(templateConfig),
     clientAnalytics(templateConfig),
     clientPricingMode(templateConfig),
     clientPureSchemas(),

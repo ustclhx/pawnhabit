@@ -140,6 +140,7 @@ export default defineConfig(({ command, isPreview }) => {
       marketingPerformanceOptions(performanceOptionsFile, {
         ...templateConfig.marketing.performance,
         prerender: templateConfig.marketing.enabled,
+        accounts: templateConfig.auth.enabled,
       }),
       ...sitePlugins(),
     ],

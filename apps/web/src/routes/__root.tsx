@@ -88,8 +88,8 @@ function RootComponent() {
   })
   return (
     <RootDocument htmlAttributes={htmlAttributes} lang={documentLang}>
-      {/* 后台页面不定时读取公告 */}
-      <SiteBannersLoader poll={!adminPage} />
+      {/* 后台页面不定时读取公告。不带账号的站没有公告与代登录，不挂横幅，也就不请求它们的接口 */}
+      {templateConfig.auth.enabled && <SiteBannersLoader poll={!adminPage} />}
       <Outlet />
       {/* 主题切换：桌面在页头最右，手机在页脚；没有站点页头页脚的页面放在末尾 */}
       {!inlineControlsRoute && !adminPage && (

@@ -28,6 +28,7 @@ on:
       - 'apps/web/scripts/vite-shared.ts'
       - 'apps/web/scripts/vite-plugins.project.ts'
       - 'apps/web/scripts/bundler-runtime-map.ts'
+      - 'apps/web/scripts/client-accounts.ts'
       - 'apps/web/scripts/client-analytics.ts'
       - 'apps/web/scripts/client-pricing-mode.ts'
       - 'apps/web/scripts/client-pure-schemas.ts'

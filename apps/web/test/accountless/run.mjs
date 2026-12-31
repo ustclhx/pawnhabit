@@ -45,6 +45,13 @@ function bare(config) {
   }
 }
 
+// 没有公告与代登录：横幅的脚本不在产物里
+assert.deepEqual(
+  readdirSync(join(web, 'dist/client/assets')).filter((name) => name.includes('site-banners')),
+  [],
+  '浏览器产物里有全站横幅的脚本',
+)
+
 let log = ''
 const site = await startLocalSite({
   devVars: '',

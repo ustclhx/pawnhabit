@@ -63,18 +63,28 @@ export const HYDRATION_SOURCES = [
   },
 ]
 
-/** 水合后浏览器空闲时，不用访客操作就会 import() 的模块。新增这类加载时加进来，否则体积漏算 */
+/**
+ * 带账号的站水合后浏览器空闲时，不用访客操作就会 import() 的模块。新增这类加载时加进来，否则体积漏算。
+ * 不带账号的站（`auth.enabled: false`）没有全站横幅，产物里不得有它们（scripts/client-accounts.ts）
+ */
 export const IDLE_SOURCES = [/(?:^|\/)features\/app-shell\/site-banners\.tsx$/]
 
-/** IDLE_SOURCES 所在的分包（按 sourcemap 查找）；有一项找不到时抛错，避免改名后漏算 */
-export function idleEntries(clientDir) {
+/** IDLE_SOURCES 所在的分包（按 sourcemap 查找）。带账号时有一项找不到就抛错，避免改名后漏算；不带账号时找到就抛错 */
+export function idleEntries(clientDir, accounts = true) {
   const assets = readdirSync(join(clientDir, 'assets'))
     .filter((name) => name.endsWith('.js'))
     .map((name) => `/assets/${name}`)
-  return IDLE_SOURCES.map((pattern) => {
+  return IDLE_SOURCES.flatMap((pattern) => {
     const asset = assets.find((file) =>
       mapSources(clientDir, file).some((source) => pattern.test(source)),
     )
+    if (!accounts) {
+      if (asset)
+        throw new Error(
+          `不带账号的站不该有 ${pattern} 的脚本 ${asset}：检查 scripts/client-accounts.ts 换掉的文件是否改了名`,
+        )
+      return []
+    }
     if (!asset)
       throw new Error(
         `找不到空闲后加载的模块 ${pattern} 所在的分包：改名或删除后同步更新 check-home-bundle.mjs 的 IDLE_SOURCES`,
@@ -91,8 +101,8 @@ function gzipTotal(clientDir, files) {
 }
 
 /** 首页自动下载的全部脚本：水合闭包加上空闲后加载的模块 */
-export function automaticScripts(clientDir, hydration) {
-  const files = staticClosure(clientDir, [...hydration, ...idleEntries(clientDir)])
+export function automaticScripts(clientDir, hydration, accounts = true) {
+  const files = staticClosure(clientDir, [...hydration, ...idleEntries(clientDir, accounts)])
   return { files, gzipBytes: gzipTotal(clientDir, files) }
 }
 
@@ -365,11 +375,12 @@ if (isMain(import.meta.url)) {
   // 唯一调用方是 `pnpm build`（Cloudflare 构建，必有 dist/server）；缺少服务端产物时失败，避免静默跳过
   const server = existsSync(join(serverDir, 'index.js')) ? checkServerHomeBundle(serverDir) : null
   const budget = options?.homeScriptGzipBudget ?? null
+  const accounts = options?.accounts !== false
   // 预算管的是首帧后自动下载的全部脚本（水合闭包），不只是 HTML 里直接引用的那些
   const overBudget = budgetViolation(hydrationGzipBytes, budget)
   let automatic = null
   try {
-    automatic = automaticScripts(clientDir, hydration)
+    automatic = automaticScripts(clientDir, hydration, accounts)
     const over = budgetViolation(
       automatic.gzipBytes,
       budget,
@@ -440,7 +451,7 @@ if (isMain(import.meta.url)) {
     console.log(
       `首页包检查通过：${files.length} 个脚本，gzip 合计 ${gzipBytes} B` +
         `；水合闭包 ${hydration.length} 个脚本，gzip 合计 ${hydrationGzipBytes} B${budget === null ? '' : ` / 预算 ${budget} B`}` +
-        (automatic
+        (automatic && accounts
           ? `；含空闲后加载的横幅共 ${automatic.files.length} 个脚本，gzip 合计 ${automatic.gzipBytes} B`
           : ''),
     )
