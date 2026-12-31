@@ -34,17 +34,27 @@ const heroCopy = {
 /** 定价页首屏：标题与说明，加载、错误与空状态用默认文案 */
 export function PricingHero({ kind = 'both' }: { kind?: PricingKind | undefined }) {
   const [title, subtitle] = heroCopy[kind]
-  return <PricingHeading title={title()} subtitle={subtitle()} />
+  return <PricingHeading eyebrow={m.pricing_page_eyebrow()} title={title()} subtitle={subtitle()} />
 }
 
 /** 首屏的版式，预告价格页（pricing-preview-page.tsx）共用 */
-export function PricingHeading({ title, subtitle }: { title: string; subtitle: string }) {
+export function PricingHeading({
+  eyebrow,
+  title,
+  subtitle,
+}: {
+  eyebrow?: string
+  title: string
+  subtitle: string
+}) {
   return (
     <section className="px-4 pt-8 pb-12 md:px-8">
       <div className="mx-auto grid max-w-3xl justify-items-center gap-4 text-center">
-        <span className="rounded-full border px-3 py-1 text-caption text-muted-foreground">
-          {m.pricing_page_eyebrow()}
-        </span>
+        {eyebrow && (
+          <span className="rounded-full border px-3 py-1 text-caption text-muted-foreground">
+            {eyebrow}
+          </span>
+        )}
         <h1 className="font-bold text-hero tracking-tight">{title}</h1>
         <p className="max-w-2xl text-heading text-muted-foreground">{subtitle}</p>
       </div>

@@ -32,7 +32,7 @@ export const PROJECT_GEO_FACTS = {
     '$6.99',
     'Annual',
     '$49',
-    'Everything on PawnHabit is free today',
+    'PawnHabit is free today. No signup required.',
   ],
   '/licenses': ['Stockfish 19', 'GNU General Public License', 'public domain'],
   '/legal/privacy': ['PawnHabit', 'support@pawnhabit.com', 'not uploaded'],
