@@ -14,6 +14,7 @@
     "apps/web/src/server.ts",
     "apps/web/src/front/index.ts",
     "apps/web/src/limiter/index.ts",
+    "apps/web/src/server/cloudflare/accountless-runtime.ts",
     "apps/web/src/server/cloudflare/env.ts",
     "apps/web/src/server/cloudflare/pricing-runtime.ts",
     "apps/web/src/server/cloudflare/sentry.ts",
