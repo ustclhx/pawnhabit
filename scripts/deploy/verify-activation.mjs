@@ -333,6 +333,8 @@ export async function verifyActivation({
           )),
         )
     }
+    // 最后一次请求可能在截止后才返回：过了总时限不算核对通过
+    if (problems.length === 0 && timeLeft() === 0) outOfTime = true
     if (outOfTime) {
       problems.push({
         kind: 'timeout',

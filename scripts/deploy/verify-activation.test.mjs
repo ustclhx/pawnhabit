@@ -289,7 +289,13 @@ test('a hung first query is cut at the 15-second cap even with a longer overall 
         reject(init.signal.reason)
       }),
     )
-  const api = createCloudflareApi({ token: 'tok', accountId: 'acct', fetch })
+  const api = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    fetch,
+    sleep: async () => {},
+    log: () => {},
+  })
   // 调用方给 120 秒（总时限剩余），单次仍不超过 15 秒
   const pending = api.currentDeployment('jobs-production', { timeoutMs: 120_000 })
   const settled = pending.then(
@@ -303,8 +309,11 @@ test('a hung first query is cut at the 15-second cap even with a longer overall 
   t.mock.timers.tick(1)
   await flush()
   const cutAt15s = aborted
-  // 失败时也把挂起的请求放掉，测试立即结束而不是挂住
-  t.mock.timers.tick(200_000)
+  // 超时也算没收到响应，会重发；把后两次（以及失败时挂起的请求）放掉
+  for (let i = 0; i < 2; i += 1) {
+    await flush()
+    t.mock.timers.tick(200_000)
+  }
   assert.equal(cutAt15s, true, '首笔查询没有在 15 秒时中止')
   assert.match(await settled, /Worker 部署 列表失败：请求超时/)
 })
@@ -451,3 +460,47 @@ test('upload files yield the last deploy entry; config detects the binding', () 
   assert.equal(declaresVersionMetadata('{"name":"web-production"}'), false)
   assert.throws(() => declaresVersionMetadata('{"name":'), /不是合法 JSON/)
 })
+
+for (const late of ['the last deployment body', 'the health response'])
+  test(`the check fails when ${late} returns after the overall deadline`, async () => {
+    let clock = 0
+    let queries = 0
+    const lingering = late === 'the health response'
+    const api = createCloudflareApi({
+      token: 'tok',
+      accountId: 'acct',
+      now: () => clock,
+      fetch: async (input) => {
+        queries += 1
+        const name = new URL(input).pathname.split('/').at(-2)
+        const id = name === 'web-production' ? WEB.versionId : JOBS.versionId
+        const response = json({
+          success: true,
+          result: { deployments: [{ id: 'd', versions: [{ version_id: id, percentage: 100 }] }] },
+        })
+        if (lingering || queries < 2) return response
+        const body = await response.json()
+        return {
+          ok: true,
+          status: 200,
+          json: async () => {
+            clock = 120_001
+            return body
+          },
+        }
+      },
+    })
+    const { code, output } = await run({
+      api,
+      now: () => clock,
+      timeoutMs: 120_000,
+      checkHealthVersion: lingering,
+      fetch: async () => {
+        clock = 120_001
+        return healthReturning(WEB.versionId)()
+      },
+    })
+    assert.equal(queries, 2)
+    assert.equal(code, 1, output)
+    assert.match(output, /核对已到总时限 120 秒/)
+  })

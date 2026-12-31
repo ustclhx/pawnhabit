@@ -77,3 +77,37 @@ test('读不出带不带账号：停下并说明，不留旧的部署配置', as
     assert.equal(existsSync(join(root, 'apps/web', DEPLOY)), false)
   }
 })
+
+test('清单读取首次断线、之后挂起：限时停下，不进入创建', { timeout: 10_000 }, async (t) => {
+  const root = checkout(t, 'export default { auth: { enabled: true } }')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const sent = []
+  const lines = []
+  const log = (line) => lines.push(line)
+  t.mock.method(console, 'error', log)
+  let code
+  const running = run({
+    root,
+    argv: ['--env', 'production', '--apply', '--allow-production'],
+    env: { CLOUDFLARE_API_TOKEN: 'tok', CLOUDFLARE_ACCOUNT_ID: 'acct' },
+    fetch: async (_input, { method, signal }) => {
+      sent.push(method)
+      if (sent.length === 1) throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } })
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason)),
+      )
+    },
+    log,
+    error: log,
+  }).then((value) => {
+    code = value
+  })
+  while (code === undefined) {
+    await new Promise((resolve) => setImmediate(resolve))
+    t.mock.timers.tick(15_000)
+  }
+  await running
+  assert.equal(code, 1)
+  assert.deepEqual(sent, ['GET', 'GET', 'GET'])
+  assert.match(lines.join('\n'), /请求超时/)
+})
