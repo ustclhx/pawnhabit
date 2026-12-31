@@ -135,6 +135,12 @@ async function load(
   return { status: response.status, ...body }
 }
 
+/**
+ * 等导入走到某一步。计数程序的计数与取号都要先落盘才答复，CI 磁盘忙时走到假平台要一两秒，
+ * `expect.poll` 默认只等 1 秒，不够。
+ */
+const arrived = <T>(read: () => T) => expect.poll(read, { timeout: 10_000 })
+
 /** 等这个主程序连得上计数 Worker：刚启动或计数 Worker 刚重启时，本机要过一会儿才接上，期间都是 503 */
 const connected = (index: number) =>
   vi.waitFor(
@@ -219,9 +225,9 @@ it('多个主程序实例同时导入，对外同一时间只有一个请求，�
   for (const [index, name] of names.entries()) {
     jobs.push(load(index % 3, name))
     // 确认排上了再来下一个：各主程序到计数 Worker 的快慢不一，不能靠间隔时间保证先后
-    await expect.poll(() => platform.queued.has(name), { timeout: 10_000 }).toBe(true)
+    await arrived(() => platform.queued.has(name)).toBe(true)
   }
-  await expect.poll(() => platform.active).toBe(1)
+  await arrived(() => platform.active).toBe(1)
   finish()
   const results = await Promise.all(jobs)
   expect(results.map(({ status, username }) => [status, username])).toEqual(
@@ -235,7 +241,7 @@ it('多个主程序实例同时导入，对外同一时间只有一个请求，�
     finish = () => void response.end(games(name))
   }
   const slow = load(0, 'slow')
-  await expect.poll(() => platform.active).toBe(1)
+  await arrived(() => platform.active).toBe(1)
   expect(await load(1, 'other', { source: 'chess.com' })).toMatchObject({
     error: { code: 'NO_GAMES' },
   })
@@ -249,7 +255,7 @@ it('一个实例收到 429，全站一起停，计数 Worker 重启后仍然停�
     response.writeHead(429, { 'retry-after': '90' }).end()
   }
   const first = load(0, 'first')
-  await expect.poll(() => platform.active).toBe(1)
+  await arrived(() => platform.active).toBe(1)
   const queued = load(1, 'queued')
   const limited = { status: 429, error: { code: 'RATE_LIMITED' } }
   expect(await first).toMatchObject({
@@ -284,7 +290,7 @@ it('正在导入的实例整个消失：到期之前不放行别人，到期后�
     if (name !== 'gone') response.end(games(name))
   }
   const gone = load(3, 'gone', { holdMs }).catch(() => null)
-  await expect.poll(() => platform.active).toBe(1)
+  await arrived(() => platform.active).toBe(1)
   const started = Date.now()
   await doomed.dispose()
   await gone
@@ -332,7 +338,7 @@ it('对方一直不回答：到总时限就中止并按超时结束，马上放�
   const holdMs = 20_000
   const started = Date.now()
   const stuck = load(0, 'stuck', { workMs: 1_000, holdMs })
-  await expect.poll(() => platform.names).toEqual(['stuck'])
+  await arrived(() => platform.names).toEqual(['stuck'])
   const next = load(1, 'next')
   expect(await stuck).toMatchObject({ status: 504, error: { code: 'SOURCE_TIMEOUT' } })
   expect(await next).toMatchObject({ status: 200 })
