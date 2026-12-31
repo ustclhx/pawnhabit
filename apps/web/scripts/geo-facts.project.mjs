@@ -1,5 +1,5 @@
-const PRIVACY = ['PawnHabit', 'support@pawnhabit.com', 'not uploaded']
-const TERMS = ['PawnHabit', 'support@pawnhabit.com', 'free']
+const PRIVACY = ['PawnHabit', 'support@pawnhabit.com', 'not uploaded', 'Lucinum LLC']
+const TERMS = ['PawnHabit', 'support@pawnhabit.com', 'free', 'Lucinum LLC', 'State of Wyoming']
 const REFUND = ['PawnHabit', 'support@pawnhabit.com', 'does not sell anything']
 
 /**
