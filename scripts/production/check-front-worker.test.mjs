@@ -30,6 +30,11 @@ function problems(change = () => {}) {
           class_name: 'RateLimitCounter',
           script_name: `acme-web-limiter${suffix}`,
         },
+        {
+          name: 'IMPORT_QUEUE',
+          class_name: 'ImportQueue',
+          script_name: `acme-web-limiter${suffix}`,
+        },
       ],
     },
   })
@@ -71,7 +76,10 @@ function problems(change = () => {}) {
       ...limiterEnv(''),
       workers_dev: false,
       preview_urls: false,
-      migrations: [{ tag: 'rate-limit-v1', new_sqlite_classes: ['RateLimitCounter'] }],
+      migrations: [
+        { tag: 'rate-limit-v1', new_sqlite_classes: ['RateLimitCounter'] },
+        { tag: 'import-queue-v1', new_sqlite_classes: ['ImportQueue'] },
+      ],
       env: { staging: limiterEnv('-staging'), production: limiterEnv('-production') },
     },
     jobs: { name: 'acme-jobs', env: { production: { name: 'acme-jobs-production' } } },
@@ -336,8 +344,47 @@ const CASES = [
   ],
   [
     '主 Worker 漏了计数绑定',
-    ({ main }) => delete main.durable_objects,
+    ({ main }) => main.durable_objects.bindings.shift(),
     /wrangler\.jsonc 顶层 的 durable_objects\.bindings 应恰好有一条/,
+  ],
+  [
+    '主 Worker 漏了导入队伍的绑定',
+    ({ main }) => main.env.production.durable_objects.bindings.pop(),
+    /env\.production 的 durable_objects\.bindings 除 RATE_LIMITER 外.*"script_name":"acme-web-limiter-production"/,
+  ],
+  [
+    '预发主 Worker 用了生产的导入队伍',
+    ({ main }) => {
+      main.env.staging.durable_objects.bindings[1].script_name = 'acme-web-limiter-production'
+    },
+    /env\.staging 的 durable_objects\.bindings 除 RATE_LIMITER 外.*"script_name":"acme-web-limiter-staging"/,
+  ],
+  [
+    '主 Worker 绑定了计数 Worker 里没有登记的类',
+    ({ main }) => {
+      main.env.production.durable_objects.bindings.push({
+        name: 'OTHER',
+        class_name: 'Other',
+        script_name: 'acme-web-limiter-production',
+      })
+    },
+    /env\.production 的 durable_objects\.bindings 除 RATE_LIMITER 外/,
+  ],
+  [
+    '计数 Worker 多带了一个类',
+    ({ limiter }) => {
+      limiter.migrations.push({ tag: 'other-v1', new_sqlite_classes: ['Other'] })
+    },
+    /limiter\.jsonc 顶层 的 migrations 应为/,
+  ],
+  [
+    '计数 Worker 改了已发布的迁移',
+    ({ limiter }) => {
+      limiter.migrations = [
+        { tag: 'rate-limit-v2', new_sqlite_classes: ['RateLimitCounter', 'ImportQueue'] },
+      ]
+    },
+    /limiter\.jsonc 顶层 的 migrations 应为/,
   ],
   [
     '计数 Worker 开了公开地址',

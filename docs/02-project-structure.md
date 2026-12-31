@@ -25,7 +25,7 @@ pawnhabit/
 │  │  ├─ messages-admin/          # 后台文案（单独的工程，固定 en、zh）：{en,zh}/<feature>.json
 │  │  ├─ .dev.vars.example       # 本地认证模板；支付配置使用根目录 .env.example
 │  │  ├─ wrangler.front.jsonc    # 前置 Worker：公开域名（routes）只写在这里
-│  │  ├─ wrangler.limiter.jsonc  # 计数 Worker：限流的 Durable Object，没有公开入口（入口 src/limiter）
+│  │  ├─ wrangler.limiter.jsonc  # 计数 Worker：限流与导入排队的 Durable Object，没有公开入口（入口 src/limiter）
 │  │  └─ wrangler.jsonc          # 主 Worker：绑定、vars 与运行位置（placement），没有公开地址
 │  └─ jobs/                       # 纯 Worker：Workflows / Queue 消费者 / Cron
 │     ├─ src/
@@ -369,7 +369,7 @@ docker compose -f infra/local/docker-compose.yml exec -T postgres psql -v ON_ERR
 
 两条命令都不需要数据库、`.dev.vars` 和任何密钥，也不启动 jobs，装完依赖就能运行。已经配好的 `.dev.vars`、`.env*`、`.env.worktree` 和终端里导出的变量，演示都不读，留着不影响。端口从 `WEB_PORT`（默认 3000）起找第一个空闲的，地址打印在终端里。
 公开页全部可以打开：定价页显示仓库示例套餐，不能购买；画廊按还没有作品显示；公告按没有显示。所有人都是未登录的访客，后台与应用页照常跳到登录页或返回 404；
-登录类页面和提交表单写明没有接数据库，接口返回 503，`/api/health` 返回 503 和 `mode: "demo"`。统计、错误上报与人机验证全部关闭，不向外部服务发请求。
+按用户名导入棋局不需要数据库，照常访问 Chess.com 与 Lichess，在本进程内排队；登录类页面和提交表单写明没有接数据库，接口返回 503，`/api/health` 返回 503 和 `mode: "demo"`。统计、错误上报与人机验证全部关闭，不向外部服务发请求。
 
 - 只由这两条命令打开，缺数据库不会自动进入演示：普通启动缺配置时照旧失败，日志提示可以改用 `pnpm dev:demo`。
 - 代码里只看 `apps/web/src/server/local-demo.ts` 的 `LOCAL_DEMO`，它是构建时写死的常量，不看域名和请求头。运行时的替身在 `server/demo-runtime.ts`，漏掉的取库调用立即报 `LOCAL_DEMO` 错误。

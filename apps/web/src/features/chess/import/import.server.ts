@@ -1,7 +1,14 @@
+import {
+  type OpenTurnQueue,
+  type RateLimiter,
+  requireCapability,
+  TURN_TIMEOUT_MS,
+} from '@pawnhabit/platform'
 import { AppError } from '@pawnhabit/shared'
+import type { WebRuntime } from '../../../server/runtime.ts'
 import type { Platform } from '../game/pgn.ts'
 import { type ImportedGame, type ImportResponse, isPlatform, PLATFORM_NAMES } from './games.ts'
-import { PlatformQueue, rateLimited } from './queue.server.ts'
+import { PlatformQueue, SourceRateLimited } from './queue.server.ts'
 
 /** 一次给最近几盘：30 局体检要用满 */
 export const GAME_LIMIT = 30
@@ -14,27 +21,38 @@ const MIN_COOLDOWN_SECONDS = 60
 /** 平台要求能认出来访程序；不写任何人的邮箱 */
 const USER_AGENT = 'PawnHabit/1.0 (+https://pawnhabit.com; one request at a time)'
 
-const createQueue = (platform: Platform) =>
-  new PlatformQueue(PLATFORM_NAMES[platform], {
-    waitMs: 30_000,
-    holdMs: MAX_REQUESTS * REQUEST_TIMEOUT_MS + 1_000,
-  })
+const LIMITS = {
+  waitMs: 30_000,
+  // 三个请求都用满时限，加上放行结果最晚送到的时间：不会前一个还在外面就放下一个
+  holdMs: MAX_REQUESTS * REQUEST_TIMEOUT_MS + TURN_TIMEOUT_MS + 1_000,
+}
 
-export const createQueues = (): Record<Platform, PlatformQueue> => ({
-  'chess.com': createQueue('chess.com'),
-  lichess: createQueue('lichess'),
+export const createQueues = (
+  open: OpenTurnQueue,
+  limits = LIMITS,
+): Record<Platform, PlatformQueue> => ({
+  'chess.com': new PlatformQueue(PLATFORM_NAMES['chess.com'], limits, open('chess.com')),
+  lichess: new PlatformQueue(PLATFORM_NAMES.lichess, limits, open('lichess')),
 })
 
 export interface ImportDeps {
   readonly fetch: typeof fetch
   readonly queues: Record<Platform, PlatformQueue>
+  readonly rateLimiter: RateLimiter
+  /** 目标入口给出的可信来源 IP；缺失时共用一个限流桶 */
+  readonly clientIp: string | null
 }
 
-/** 单进程共用：同一平台的所有请求排同一条队 */
-const shared: ImportDeps = {
+export const importDeps = (
+  runtime: Pick<WebRuntime, 'importQueues' | 'rateLimiter' | 'requestMeta'>,
+): ImportDeps => ({
   fetch: (input, init) => globalThis.fetch(input, init),
-  queues: createQueues(),
-}
+  queues: createQueues(
+    requireCapability(runtime.importQueues ?? { available: false }, 'Import queue'),
+  ),
+  rateLimiter: runtime.rateLimiter,
+  clientIp: runtime.requestMeta.clientIp,
+})
 
 const USERNAME: Record<Platform, RegExp> = {
   'chess.com': /^[A-Za-z0-9_-]{3,25}$/,
@@ -48,14 +66,11 @@ export function cooldownSeconds(header: string | null, now = Date.now()): number
   return Math.max(MIN_COOLDOWN_SECONDS, Number.isFinite(wait) ? Math.ceil(wait) : 0)
 }
 
-/** 状态不对就抛出给用户看的错误；限流时让整个平台停一会儿 */
-function refuse(response: Response, platform: Platform, deps: ImportDeps): void {
+/** 状态不对就抛出给用户看的错误；限流时队伍收到后让全站停一会儿 */
+function refuse(response: Response, platform: Platform): void {
   const name = PLATFORM_NAMES[platform]
-  if (response.status === 429) {
-    const seconds = cooldownSeconds(response.headers.get('retry-after'))
-    deps.queues[platform].coolDown(seconds * 1000)
-    throw rateLimited(seconds, name)
-  }
+  if (response.status === 429)
+    throw new SourceRateLimited(cooldownSeconds(response.headers.get('retry-after')), name)
   if (response.status === 404)
     throw new AppError(
       'PLAYER_NOT_FOUND',
@@ -105,7 +120,7 @@ async function request(
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
     // 先看状态再读正文：限流要立刻记下，不能因为正文读不完而丢掉
-    refuse(response, platform, deps)
+    refuse(response, platform)
     return await readBody(response)
   } catch (cause) {
     if (cause instanceof AppError) throw cause
@@ -251,7 +266,7 @@ async function chessComGames(username: string, deps: ImportDeps): Promise<Import
 export async function importGames(
   platform: unknown,
   username: string,
-  deps: ImportDeps = shared,
+  deps: ImportDeps,
 ): Promise<ImportResponse> {
   if (!isPlatform(platform))
     throw new AppError('INVALID_PLATFORM', 'Choose Chess.com or Lichess.', { status: 400 })
@@ -262,6 +277,13 @@ export async function importGames(
       `This is not a valid ${PLATFORM_NAMES[platform]} username. Use ${platform === 'lichess' ? '2–30' : '3–25'} letters, numbers, - or _.`,
       { status: 400 },
     )
+  // 先限次再排队：超限的请求不占队伍。计数不可用时抛出 503，不放行，与其他公开接口一致
+  const { success } = await deps.rateLimiter.limit(
+    'chessImport',
+    `chess-import:ip:${deps.clientIp ?? 'unknown'}`,
+  )
+  if (!success)
+    throw new AppError('RATE_LIMITED', 'Too many requests, please try again later', { status: 429 })
   const load = platform === 'lichess' ? lichessGames : chessComGames
   const games = await deps.queues[platform].run(() => load(name, deps))
   if (games.length === 0)

@@ -29,6 +29,10 @@ declare namespace Cloudflare {
     RATE_LIMITER: DurableObjectNamespace<
       import('@pawnhabit/platform/cloudflare/rate-limit-counter').RateLimitCounter
     >
+    /** 导入棋局的全站队伍：每个对局平台一个对象，类在计数 Worker 里；没有时只有导入接口返回 503 */
+    IMPORT_QUEUE?: DurableObjectNamespace<
+      import('@pawnhabit/platform/cloudflare/import-queue').ImportQueue
+    >
     /** 站点地址（vars；`vite dev` 时由 vite.config.ts 按端口覆盖） */
     APP_URL: string
     /** Turnstile site key（vars，前端公开）；模板配置启用 Turnstile 时必填 */

@@ -1,3 +1,5 @@
+import { createMemoryTurnQueues, type TurnQueue } from '@pawnhabit/platform'
+import { AppError } from '@pawnhabit/shared'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { cooldownSeconds, createQueues, GAME_LIMIT, importGames } from './import.server.ts'
 import { PlatformQueue } from './queue.server.ts'
@@ -34,7 +36,9 @@ const deps = (handler: Handler) => {
   const calls: { url: string; init?: RequestInit | undefined }[] = []
   return {
     calls,
-    queues: createQueues(),
+    queues: createQueues(createMemoryTurnQueues()),
+    rateLimiter: { limit: vi.fn(async () => ({ success: true })) },
+    clientIp: '203.0.113.9' as string | null,
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
       calls.push({ url: String(input), init })
       return handler(String(input), init)
@@ -87,7 +91,7 @@ it('同一平台先来先办、一次一个；另一个平台不受影响', asyn
 
 it('前一个请求断开后不会一直占着位置', async () => {
   let release = () => {}
-  const queues = createQueues()
+  const queues = createQueues(createMemoryTurnQueues())
   // 被 workerd 丢弃的请求：任务永远不结束
   void queues.lichess.run(() => new Promise<void>((resolve) => (release = resolve)))
   const next = queues.lichess.run(async () => 'ok')
@@ -105,11 +109,12 @@ it('被当成断开、让出过位置的人回来时重新排队，不会插到�
   const queue = new PlatformQueue(
     'Lichess',
     { waitMs: 60_000, holdMs: 10_000 },
+    createMemoryTurnQueues(() => now)('lichess'),
     { now: () => now, sleep: () => new Promise((resolve) => wake.push(resolve)) },
   )
   const tick = async () => {
     for (const resume of wake.splice(0)) resume()
-    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve()
+    for (let turn = 0; turn < 30; turn += 1) await Promise.resolve()
   }
   let active = 0
   let most = 0
@@ -332,4 +337,67 @@ it('没有对局、没有这个人、平台出错、读不懂与超时各有说�
   await fails(() => {
     throw new DOMException('timed out', 'TimeoutError')
   }).toMatchObject({ code: 'SOURCE_TIMEOUT', status: 504 })
+})
+
+it('每个来源限次：先核对输入，再计数，超限的不排队也不发请求', async () => {
+  const api = deps((url) => ndjson(lichessGame('a', asked(url))))
+  const run = vi.spyOn(api.queues.lichess, 'run')
+  await expect(importGames('lichess', 'a b', api)).rejects.toMatchObject({ status: 400 })
+  expect(api.rateLimiter.limit).not.toHaveBeenCalled()
+
+  await importGames('lichess', 'tester', api)
+  await importGames('lichess', 'tester', { ...api, clientIp: null })
+  expect(api.rateLimiter.limit.mock.calls).toEqual([
+    ['chessImport', 'chess-import:ip:203.0.113.9'],
+    ['chessImport', 'chess-import:ip:unknown'],
+  ])
+
+  run.mockClear()
+  api.rateLimiter.limit.mockResolvedValue({ success: false })
+  await expect(importGames('lichess', 'tester', api)).rejects.toMatchObject({
+    code: 'RATE_LIMITED',
+    status: 429,
+  })
+  expect(run).not.toHaveBeenCalled()
+  expect(api.calls).toHaveLength(2)
+})
+
+it('计数或队伍不可用时返回 503，不放行', async () => {
+  const down = new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', { status: 503 })
+  const uncounted = deps(() => ndjson(lichessGame('a')))
+  uncounted.rateLimiter.limit.mockRejectedValue(down)
+  await expect(importGames('lichess', 'tester', uncounted)).rejects.toBe(down)
+  expect(uncounted.calls).toHaveLength(0)
+
+  const line = { take: vi.fn(async () => Promise.reject(down)), leave: vi.fn(), coolDown: vi.fn() }
+  const unqueued = { ...deps(() => ndjson(lichessGame('a'))), queues: createQueues(() => line) }
+  await expect(importGames('lichess', 'tester', unqueued)).rejects.toBe(down)
+  expect(unqueued.calls).toHaveLength(0)
+  // 结果没送到的那次可能已经放行，要还回去
+  expect(line.leave).toHaveBeenCalledOnce()
+})
+
+it('限流后先记下停多久再让位；没能记下就不让位，等占用到期', async () => {
+  const steps: string[] = []
+  const line = (coolDown: TurnQueue['coolDown']): TurnQueue => ({
+    take: async () => ({ state: 'ready' }),
+    leave: () => void steps.push('leave'),
+    coolDown,
+  })
+  const limited = (queue: TurnQueue) => ({
+    ...deps(() => new Response('', { status: 429, headers: { 'retry-after': '90' } })),
+    queues: createQueues(() => queue),
+  })
+  const recorded = limited(line(async (ms) => void steps.push(`cool ${ms}`)))
+  await expect(importGames('lichess', 'tester', recorded)).rejects.toMatchObject({
+    publicDetails: { retryAfterSeconds: 90 },
+  })
+  expect(steps.splice(0)).toEqual(['cool 90000', 'leave'])
+
+  const lost = limited(line(() => Promise.reject(new Error('down'))))
+  await expect(importGames('lichess', 'tester', lost)).rejects.toMatchObject({
+    code: 'RATE_LIMITED',
+    publicDetails: { retryAfterSeconds: 90 },
+  })
+  expect(steps).toEqual([])
 })

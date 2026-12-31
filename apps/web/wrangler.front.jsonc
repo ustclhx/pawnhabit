@@ -34,7 +34,14 @@
   "env": {
     "production": {
       "name": "pawnhabit-web-front-production",
-      "observability": { "enabled": true, "head_sampling_rate": 1, "traces": { "enabled": false } },
+      // 调用日志默认记下完整网址，导入棋局的网址参数里有棋手用户名：只记路径
+      // （https://developers.cloudflare.com/workers/observability/logs/workers-logs/ ，2026-12-31 核对）
+      "observability": {
+        "enabled": true,
+        "head_sampling_rate": 1,
+        "redact_query_string": true,
+        "traces": { "enabled": false }
+      },
       "workers_dev": false,
       "preview_urls": false,
       "routes": [{ "pattern": "configure-production-domain.invalid", "custom_domain": true }],

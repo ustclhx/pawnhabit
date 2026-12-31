@@ -12,7 +12,8 @@
                         │    ├─ HYPERDRIVE / HYPERDRIVE_CACHED ──┐             │
                         │    ├─ R2 (FILES)                       │             │
                         │    ├─ KV (CACHE: 会话二级存储/配置)      │             │
-                        │    ├─ RATE_LIMITER → 计数 Worker 的 DO  │             │
+                        │    ├─ RATE_LIMITER、IMPORT_QUEUE        │             │
+                        │    │    → 计数 Worker 的 DO              │             │
                         │    ├─ Queue producer (EMAIL, EVENTS)   │             │
                         │    └─ Workflow 绑定 (AI_MEDIA → jobs)  │             │
                         │                                        │             │
@@ -71,7 +72,7 @@
 | Hyperdrive | `HYPERDRIVE`（关缓存）、`HYPERDRIVE_CACHED`（开缓存） | 连接自建 Postgres |
 | R2 | `FILES` | 用户上传、AI 产出、（另一个桶）数据库备份 |
 | KV | `CACHE` | Better Auth 会话二级存储、系统配置缓存、功能开关 |
-| Durable Objects | `RATE_LIMITER`（类在计数 Worker）、`AGENT_CONVERSATION`（agents 插件） | 登录、AI、公开 API 等接口的限流：每个「策略 + 键」一个实例，精确计数，只用于防刷，不用于配额（见 [04](04-auth-and-tenancy.md) §2）；agent 对话 |
+| Durable Objects | `RATE_LIMITER`、`IMPORT_QUEUE`（类在计数 Worker）、`AGENT_CONVERSATION`（agents 插件） | 导入棋局的全站队伍：每个对局平台一个实例；登录、AI、公开 API 等接口的限流：每个「策略 + 键」一个实例，精确计数，只用于防刷，不用于配额（见 [04](04-auth-and-tenancy.md) §2）；agent 对话 |
 | Queues | `EMAIL_QUEUE`、`EVENTS_QUEUE` | 异步发邮件、内部事件（通知、审计、Webhook 后续动作） |
 | Workflows | `AI_MEDIA_WORKFLOW` | 图片/视频生成的多步骤持久任务 |
 | Cron Triggers | — | 积分过期、年付按月发放积分、hold 超时回收、订阅与积分对账、未确认上传/软删数据清理、卡住任务回收 |

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { mainBindingProblem } from '../deploy/front-binding.mjs'
 import { limiterBindingProblem } from '../deploy/limiter-binding.mjs'
 import { configuredRegion } from '../deploy/placement.mjs'
@@ -19,7 +20,7 @@ import { normalizeSiteHost, parseJsonc } from './check-wrangler-envs.mjs'
  * - 主 Worker 每个环境没有域名和公开地址，显式写运行位置；写了地区就必须有前置，也不能再绑单独的登录 Worker；
  * - 两个环境不能写同一个域名；
  * - 前置只绑 ASSETS、同一环境的主 Worker 与版本元数据，不写运行位置；
- * - 计数 Worker 没有公开入口、运行位置和其他绑定，主 Worker 每个环境绑定同一环境的那个；
+ * - 计数 Worker 没有公开入口、运行位置和其他绑定，只带登记过的两个类；主 Worker 每个环境绑定同一环境的那个；
  * - 所有 Worker 的名称互不相同。
  * 静态文件的归属在构建后由 apps/web/scripts/check-static-routing.ts 检查；
  * 生产域名由 check-production-domain.mjs、数据库地区由 scripts/deploy/deploy-web.mjs 在发布前核对。
@@ -60,6 +61,36 @@ const LIMITER_KEYS = new Set([
   'logpush',
   'limits',
 ])
+
+/** 计数 Worker 的迁移，也就是它能带的全部类：只能在末尾追加，已发布的不能改或删 */
+const LIMITER_MIGRATIONS = [
+  { tag: 'rate-limit-v1', new_sqlite_classes: ['RateLimitCounter'] },
+  { tag: 'import-queue-v1', new_sqlite_classes: ['ImportQueue'] },
+]
+
+/**
+ * 主 Worker 除限流计数外，只能再绑计数 Worker 的导入队伍（全站一份，漏绑时按用户名导入棋局一律 503）。
+ * 只在合并前核对，不放进发布核对（limiter-binding.mjs）：那里还要放行没有这个绑定的旧提交。
+ */
+function importQueueProblem(durableObjects, limiterName, limiterNames) {
+  const list = (durableObjects?.bindings ?? []).filter(
+    ({ name, class_name, script_name }) =>
+      name === 'IMPORT_QUEUE' ||
+      class_name === 'ImportQueue' ||
+      (limiterNames.includes(script_name) &&
+        name !== 'RATE_LIMITER' &&
+        class_name !== 'RateLimitCounter'),
+  )
+  const expected = { name: 'IMPORT_QUEUE', class_name: 'ImportQueue', script_name: limiterName }
+  const [binding] = list
+  if (
+    list.length === 1 &&
+    Object.keys(binding).length === 3 &&
+    Object.entries(expected).every(([key, value]) => binding[key] === value)
+  )
+    return null
+  return `的 durable_objects.bindings 除 RATE_LIMITER 外，应恰好再有一条指向计数 Worker 的 ${JSON.stringify(expected)}`
+}
 
 /** 顶层（本地开发）与各部署环境 */
 const scopes = (config) => [
@@ -152,13 +183,24 @@ function limiterProblems(limiter, main) {
       )
     for (const key of ['workers_dev', 'preview_urls'])
       if ((section[key] ?? limiter[key]) !== false) add(`要写明 "${key}": false，它没有公开入口`)
+    // 各环境从顶层继承，自己写了才单独核对
+    if (
+      (!name || 'migrations' in section) &&
+      !isDeepStrictEqual(section.migrations, LIMITER_MIGRATIONS)
+    )
+      add(
+        `的 migrations 应为 ${JSON.stringify(LIMITER_MIGRATIONS)}：计数 Worker 只带这些类；要加新类时在末尾追加，并同时改 scripts/production/check-front-worker.mjs`,
+      )
   }
+  const limiterNames = scopes(limiter).map(({ section }) => section.name)
   for (const { name, label, section } of scopes(main)) {
     const target = name ? limiter.env?.[name] : limiter
     const binding = target
       ? limiterBindingProblem(section.durable_objects, target.name)
       : `没有对应的计数 Worker：在 ${LIMITER_CONFIG} 加上 ${label}`
     if (binding) problems.push(`${MAIN_CONFIG} ${label} ${binding}`)
+    const queue = target && importQueueProblem(section.durable_objects, target.name, limiterNames)
+    if (queue) problems.push(`${MAIN_CONFIG} ${label} ${queue}`)
   }
   return problems
 }
