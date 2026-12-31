@@ -34,3 +34,11 @@
 # 许可文件都是 .txt，经 Worker 返回（wrangler.jsonc 的 run_worker_first），整站不收录时由它换成同名的头，不会重复。
 /licenses/*
   X-Robots-Tag: noindex, nofollow
+
+# www 的页面由前置跳到主域（src/front/project.ts），静态文件在平台直接返回，跳不了：固定不收录，放开收录后也不去掉，
+# 免得同一个文件有两个可收录的域名。带主机名的规则不看协议与端口；规则按写法的字节顺序执行，https 开头的排在各目录
+# 之后，所以先用 ! 摘掉前面写的同名头再写，否则会用逗号拼起来（文件开头的文档，2026-12-31 核对）。
+# 主机名与 wrangler.front.jsonc 的域名、APP_URL 是否一致由 scripts/production/check-front-worker.mjs 核对。
+https://www.pawnhabit.com/*
+  ! X-Robots-Tag
+  X-Robots-Tag: noindex

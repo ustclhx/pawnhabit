@@ -219,6 +219,8 @@ export function localConfig(
     userConfigPath: __,
     // 只有远程实现，带着它 wrangler 会要求登录
     ai: ___,
+    // 写了域名时 wrangler 会把每个请求的主机名都换成第一个域名，www 与主域就分不开
+    routes: ____,
     ...config
   } = configs?.[built] ?? (JSON.parse(readFileSync(source, 'utf8')) as Config)
   config.main = join(dirname(source), config.main as string)

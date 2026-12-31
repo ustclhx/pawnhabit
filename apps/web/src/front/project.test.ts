@@ -5,8 +5,10 @@ import type { FrontConfigSource } from './config-source.ts'
 import { finalizeResponse, gateProjectRequest } from './project.ts'
 
 const vars = { APP_URL: 'https://pawnhabit.com', PVUV_SITE: 'site-1' } as FrontConfigSource['vars']
-const source = (i18n = templateConfig.i18n) =>
-  projectFrontConfig({ vars, config: { ...templateConfig, i18n } })
+/** 本次构建预渲染出的页面；登录页不是公开页 */
+const prerendered = ['/', '/changelog', '/legal/privacy', '/login', '/privacy', '/refund', '/terms']
+const source = (config: Partial<typeof templateConfig> = {}, pages = prerendered) =>
+  projectFrontConfig({ vars, config: { ...templateConfig, ...config }, prerendered: pages })
 const env = {} as Parameters<typeof gateProjectRequest>[1]
 const gate = (url: string, config = source()) => {
   const result = gateProjectRequest(new Request(url), env, config)
@@ -41,10 +43,17 @@ describe('最终响应', () => {
   })
   const finalize = (
     path: string,
-    { status = 200, token = 'secret', headers = {}, method = 'GET', config = source() } = {},
+    {
+      status = 200,
+      token = 'secret',
+      headers = {},
+      method = 'GET',
+      config = source(),
+      host = 'pawnhabit.com',
+    } = {},
   ) =>
     finalizeResponse(
-      new Request(`https://pawnhabit.com${path}`, {
+      new Request(`https://${host}${path}`, {
         method,
         headers: { 'user-agent': 'Mozilla/5.0 (compatible; GPTBot/1.2)', ...headers },
       }),
@@ -65,6 +74,18 @@ describe('最终响应', () => {
       expect(response.headers.get('cache-control')).toBe('no-store')
       expect(finalize('/', { status, config: open }).headers.get('x-robots-tag')).toBe('noindex')
     }
+  })
+
+  it('www 上的响应一律不收录，放开后也一样，只有一份标记', () => {
+    for (const indexable of [true, false])
+      for (const status of [200, 404])
+        expect(
+          finalize('/licenses/a.txt', {
+            status,
+            host: 'www.pawnhabit.com',
+            config: { ...source(), indexable },
+          }).headers.get('x-robots-tag'),
+        ).toBe('noindex, nofollow')
   })
 
   it('爬虫抓公开页时在后台上报最终状态码，路径不带参数', async () => {
@@ -95,6 +116,26 @@ describe('最终响应', () => {
     expect(send).toHaveBeenCalledTimes(3)
   })
 
+  it('页面清单只有真实地址：关闭的功能、登录页与接口不在里面，开了多语言各有一份', () => {
+    const { pages } = source().crawlers
+    expect(pages).toEqual(expect.arrayContaining(['/', '/pricing', '/llms.txt', '/legal/privacy']))
+    expect(
+      pages.filter((page) => /\$|^\/(?:api|blog|docs|guides|login|indexnow)/.test(page)),
+    ).toEqual([])
+    expect(new Set(pages).size).toBe(pages.length)
+    const { marketing, i18n } = templateConfig
+    const unpriced = source({ marketing: { ...marketing, pricingPreview: false } }).crawlers.pages
+    expect(unpriced).not.toContain('/pricing')
+    const both = source({ i18n: { ...i18n, enabled: true, locales: ['en', 'zh'] } }, [
+      '/zh/blog/标签',
+      '/zh/login',
+    ]).crawlers.pages
+    expect(both).toEqual(
+      expect.arrayContaining(['/pricing', '/zh/pricing', '/zh/blog/%e6%a0%87%e7%ad%be']),
+    )
+    expect(both).not.toContain('/zh/login')
+  })
+
   it('没有令牌、没有站点、不是爬虫、不是读取，或地址不是登记的公开页时不发送', () => {
     finalize('/', { token: '' })
     finalize('/', { config: { ...source(), crawlers: { ...source().crawlers, site: null } } })
@@ -107,6 +148,10 @@ describe('最终响应', () => {
       '/0123456789abcdef0123456789abcdef.txt',
       '/indexnow.txt',
       '/legal/privacy%2Fx',
+      '/legal/example-slug',
+      '/blog',
+      '/blog/example-slug',
+      '/login',
       '/wp-login.php',
     ])
       finalize(path)

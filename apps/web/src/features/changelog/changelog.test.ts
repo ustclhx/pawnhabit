@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -7,17 +7,10 @@ import { templateConfig } from '../../server/template-config.ts'
 import { inOrder, lastUpdated, PENDING_DATE } from './changelog.ts'
 
 describe('changelog 内容', () => {
-  it('每种语言一份，日期与条数一致', () => {
-    const shape = (locale: string) =>
-      [
-        ...readFileSync(
-          new URL(`../../../content/changelog/${locale}/index.mdx`, import.meta.url),
-          'utf8',
-        ).matchAll(/^ {2}- date: (\S+)$|^ {6}- /gm),
-      ].map(([, date]) => date ?? 'change')
-    const [first, ...rest] = templateConfig.i18n.locales.map(shape)
-    expect(first?.length).toBeGreaterThan(1)
-    for (const other of rest) expect(other).toEqual(first)
+  it('每种语言一份，条数与日期一致', () => {
+    const directory = new URL('../../../content/changelog/', import.meta.url)
+    expect(readdirSync(directory).sort()).toEqual([...templateConfig.i18n.locales].sort())
+    expect(changelogProblem({})).toBeUndefined()
   })
 
   it('新的在前，没上线的排最前；最近更新日期不取占位', () => {
@@ -30,20 +23,43 @@ describe('changelog 内容', () => {
   })
 })
 
-describe('正式发布的构建不带没填的日期', () => {
+describe('构建前的检查按解析后的内容判断', () => {
   const directory = mkdtempSync(join(tmpdir(), 'changelog-'))
   afterAll(() => rmSync(directory, { recursive: true, force: true }))
   const release = { WRANGLER_DEPLOY_CONFIG: 'wrangler.deploy.json' }
+  const write = (locale: string, ...updates: string[]) => {
+    mkdirSync(join(directory, locale), { recursive: true })
+    writeFileSync(
+      join(directory, locale, 'index.mdx'),
+      `---\nupdates:\n${updates.join('\n')}\n---\n`,
+    )
+  }
 
-  it('还有 pending 时停下并写明改哪个文件，平时的构建不管；填好后通过', () => {
-    mkdirSync(join(directory, 'en'))
-    const file = join(directory, 'en/index.mdx')
-    for (const line of ['  - date: pending', '    date: "pending"']) {
-      writeFileSync(file, `---\nupdates:\n${line}\n---\n`)
+  it('还有 pending 时正式发布停下并写明改哪个文件，平时的构建不管；填好后通过', () => {
+    for (const update of [
+      '  - date: pending',
+      '  - title: A\n    date: "pending" # 上线时填',
+      '  - { "date": pending }',
+    ]) {
+      write('en', update)
       expect(changelogProblem(release, directory)).toMatch(/content\/changelog\/en\/index\.mdx/)
       expect(changelogProblem({}, directory)).toBeUndefined()
     }
-    writeFileSync(file, '---\nupdates:\n  - date: 2027-01-05\n    title: Fix pending games\n---\n')
+    write('en', '  - date: 2027-01-05 # 不是 date: pending\n    title: Fix pending games')
     expect(changelogProblem(release, directory)).toBeUndefined()
+  })
+
+  it('各语言的日期、条数或说明数不同时，平时的构建也停下；只是写法不同不算', () => {
+    write('en', '  - date: 2027-01-05 # en\n    changes: [a, b]')
+    write('zh', '  - changes:\n      - 甲\n      - 乙\n    date: "2027-01-05"')
+    expect(changelogProblem({}, directory)).toBeUndefined()
+    for (const other of [
+      '  - date: 2027-01-06 # zh\n    changes: [a, b]',
+      '  - date: 2027-01-05\n    changes: [a]',
+      '  - date: 2027-01-05\n    changes: [a, b]\n  - date: 2027-01-01\n    changes: [c]',
+    ]) {
+      write('zh', other)
+      expect(changelogProblem({}, directory), other).toMatch(/zh\/index\.mdx/)
+    }
   })
 })

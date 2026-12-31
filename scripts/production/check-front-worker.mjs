@@ -21,11 +21,13 @@ import { normalizeSiteHost, parseJsonc } from './check-wrangler-envs.mjs'
  * - 两个环境不能写同一个域名；
  * - 前置只绑 ASSETS、同一环境的主 Worker 与版本元数据，不写运行位置；
  * - 计数 Worker 没有公开入口、运行位置和其他绑定，只带登记过的两个类；主 Worker 每个环境绑定同一环境的那个；
- * - 所有 Worker 的名称互不相同。
+ * - 所有 Worker 的名称互不相同；
+ * - www 域名在前置的 routes、主 Worker 的 APP_URL 与 public/_headers 的不收录规则里是同一个。
  * 静态文件的归属在构建后由 apps/web/scripts/check-static-routing.ts 检查；
  * 生产域名由 check-production-domain.mjs、数据库地区由 scripts/deploy/deploy-web.mjs 在发布前核对。
  */
 const JOBS_CONFIG = 'apps/jobs/wrangler.jsonc'
+const HEADERS = 'apps/web/public/_headers'
 /** 前置允许的配置项。用允许清单：以后新增的绑定种类默认不放行。项目钩子要用的密钥只在 secrets.required 登记名称。 */
 const FRONT_KEYS = new Set([
   '$schema',
@@ -225,6 +227,35 @@ function sharedHostProblems(front) {
   return problems
 }
 
+/** www 的静态文件不经前置直接返回，靠 _headers 里按主机名写的规则标不收录：主机名写错时没有任何报错，要在这里核对 */
+function wwwProblems(front, main, headers) {
+  const problems = []
+  const expected = new Set()
+  for (const [name, section] of Object.entries(front.env ?? {}))
+    for (const route of section.routes ?? []) {
+      const host = String(route?.pattern ?? route).split('/')[0]
+      if (!host.startsWith('www.')) continue
+      expected.add(host)
+      const appUrl = main.env?.[name]?.vars?.APP_URL
+      if (!URL.canParse(appUrl) || `www.${new URL(appUrl).hostname}` !== host)
+        problems.push(
+          `${FRONT_CONFIG} env.${name} 的域名 ${host} 与 ${MAIN_CONFIG} env.${name} 的 APP_URL（${appUrl}）不是同一个站：www 会跳到 APP_URL，两处改成一致`,
+        )
+    }
+  const written = [...headers.matchAll(/^https:\/\/([^/\s]+)\S*/gm)].map(([, host]) => host)
+  for (const host of expected)
+    if (!headers.split('\n').includes(`https://${host}/*`))
+      problems.push(
+        `${HEADERS} 缺少 https://${host}/* 的规则：这个域名上的静态文件不经前置直接返回，要固定标不收录`,
+      )
+  for (const host of new Set(written))
+    if (!expected.has(host))
+      problems.push(
+        `${HEADERS} 里的 ${host} 不是 ${FRONT_CONFIG} 的 www 域名：改成一致，没有 www 域名就删掉这条规则`,
+      )
+  return problems
+}
+
 /** 同名的两份配置会互相覆盖线上的 Worker；环境里漏写 name 时 Wrangler 会自己拼一个，这里要求写明 */
 function nameProblems(configs) {
   const problems = []
@@ -243,9 +274,9 @@ function nameProblems(configs) {
 }
 
 /** @returns {string[]} 问题列表，空表示通过。`front`、`limiter` 为 null 表示没有这份配置。 */
-export function checkFrontWorker({ main, front, limiter, jobs }) {
+export function checkFrontWorker({ main, front, limiter, jobs, headers = '' }) {
   const problems = mainProblems(main)
-  if (front) problems.push(...frontProblems(front, main))
+  if (front) problems.push(...frontProblems(front, main), ...wwwProblems(front, main, headers))
   else {
     problems.push(`找不到 ${FRONT_CONFIG}：主 Worker 没有公开地址，访客只能经前置访问`)
     for (const { name, label, section } of scopes(main))
@@ -276,6 +307,7 @@ export function frontWorkerProblems(root) {
     front: existsSync(join(root, FRONT_CONFIG)) ? read(FRONT_CONFIG) : null,
     limiter: existsSync(join(root, LIMITER_CONFIG)) ? read(LIMITER_CONFIG) : null,
     jobs: read(JOBS_CONFIG),
+    headers: existsSync(join(root, HEADERS)) ? readFileSync(join(root, HEADERS), 'utf8') : '',
   })
 }
 

@@ -14,6 +14,10 @@ export type ProjectFrontEnv = FrontEnv & {
   PVUV_INGEST_TOKEN?: string
 }
 
+/** 是不是主域的 www */
+const isWww = (request: Request, origin: string | null) =>
+  origin !== null && new URL(request.url).hostname === `www.${new URL(origin).hostname}`
+
 /**
  * 早于静态页生效的规则，例如 www 跳转、按域名选预渲染目录、非本站语言前缀返回 404。返回值：
  *   - Response：直接作为响应返回，不再查静态文件与主 Worker；
@@ -27,11 +31,10 @@ export function gateProjectRequest(
   _env: ProjectFrontEnv,
   { origin }: ProjectFrontConfig,
 ): ProjectGateResult {
-  const { hostname, pathname, search } = new URL(request.url)
+  if (!isWww(request, origin)) return undefined
   // www 一律 301 到主域：http 与 https 都一步到位，路径与参数不变
-  if (origin && hostname === `www.${new URL(origin).hostname}`)
-    return Response.redirect(`${origin}${pathname}${search}`, 301)
-  return undefined
+  const { pathname, search } = new URL(request.url)
+  return Response.redirect(`${origin}${pathname}${search}`, 301)
 }
 
 /**
@@ -48,7 +51,8 @@ export function finalizeResponse(
   { env, config, waitUntil }: FinalResponseContext<ProjectFrontEnv>,
 ): Response {
   reportCrawlerHit(request, response.status, config.crawlers, env.PVUV_INGEST_TOKEN, waitUntil)
-  return config.indexable
+  // www 上不过闸门的静态文件（许可文件、缺失的文件）直接返回，一律不收录，不随整站开关；由静态层返回的见 public/_headers
+  return config.indexable && !isWww(request, config.origin)
     ? response
     : withResponseHeaders(response, { 'x-robots-tag': 'noindex, nofollow' })
 }

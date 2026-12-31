@@ -523,6 +523,8 @@ export async function submitChanged({
   }
 }
 
+const CLOSED = 'indexnow: SITE_INDEXABLE is false, the site is not indexable, skipped'
+
 /**
  * 用法：
  *   submit-indexnow.mjs snapshot <快照文件> <站点地址>...   部署前
@@ -532,9 +534,7 @@ export async function submitChanged({
 async function main([command, ...args]) {
   const key = indexNowKey(process.env)
   if (command === 'full') {
-    // changed 逐页看线上的 noindex，已经不会提交；全量不逐页看，按整站开关拦下
-    if (siteIndexable() === false)
-      return console.error('indexnow: SITE_INDEXABLE is false, the site is not indexable, skipped')
+    if (siteIndexable() === false) return console.error(CLOSED)
     return submitIndexNow({ baseUrl: args[0], key })
   }
   const [file, ...baseUrls] = args
@@ -544,6 +544,8 @@ async function main([command, ...args]) {
     return
   }
   if (command === 'changed') {
+    // 看要发布的工作区，不看运行脚本的那份检出；还没有开关的旧提交照旧逐页判断
+    if (siteIndexable(process.cwd()) === false) return console.error(CLOSED)
     let snapshot = {}
     try {
       snapshot = JSON.parse(readFileSync(file, 'utf8'))

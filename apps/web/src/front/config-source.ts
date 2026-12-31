@@ -5,4 +5,6 @@ export interface FrontConfigSource {
   /** 主 Worker 在所选环境的公开变量（wrangler.jsonc 的 vars） */
   readonly vars: Readonly<Record<string, string | undefined>>
   readonly config: TemplateConfig
+  /** 本次构建预渲染出的页面地址（解码后的写法，如 `/legal/privacy`） */
+  readonly prerendered: readonly string[]
 }

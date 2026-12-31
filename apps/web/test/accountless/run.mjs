@@ -2,6 +2,7 @@
 // 先 `pnpm build`，再 `pnpm --filter @pawnhabit/web test:accountless`。没有数据库、KV、队列、R2 和任何密钥，不连外部服务。
 import assert from 'node:assert/strict'
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import templateConfig from '../../../../template.config.ts'
@@ -181,6 +182,45 @@ for (const [path, expected] of [
   const response = await fetch(site.url + path)
   await response.body?.cancel()
   assert.deepEqual([response.status, response.headers.get('x-robots-tag')], [200, expected], path)
+}
+
+// www：页面 301 到主域；静态文件与缺失的静态文件直接返回，但一律只带一份不收录标记，不随整站开关。
+// 页面按构建时的 APP_URL 认 www，静态层按 _headers 里写的正式主机名认；用正式配置构建（CLOUDFLARE_ENV=production）时是同一个
+const { APP_URL } = JSON.parse(readFileSync(join(web, 'dist/server/wrangler.json'), 'utf8')).vars
+const pageHost = `www.${new URL(APP_URL).hostname}`
+const staticHost = /^https:\/\/(www\.[^/]+)\/\*$/m.exec(
+  readFileSync(join(web, 'dist/client/_headers'), 'utf8'),
+)?.[1]
+assert.ok(staticHost, 'dist/client/_headers 里没有 www 的规则')
+const onHost = (host, path) =>
+  new Promise((resolve, reject) => {
+    httpRequest(site.url + path, { headers: { host } }, (response) => {
+      response.resume()
+      const { statusCode, rawHeaders, headers } = response
+      const robots = rawHeaders.filter((_, i) => /^x-robots-tag$/i.test(rawHeaders[i - 1] ?? ''))
+      resolve({ status: statusCode, robots, location: headers.location })
+    })
+      .on('error', reject)
+      .end()
+  })
+const engine = readdirSync(join(web, 'dist/client/engine'), { recursive: true })
+  .map(String)
+  .find((name) => name.endsWith('.wasm'))
+for (const path of ['/', '/privacy?a=1', '/not-a-page', '/sitemap.xml']) {
+  const { status, location } = await onHost(pageHost, path)
+  assert.deepEqual([status, location], [301, new URL(path, APP_URL).href], `www ${path}`)
+}
+for (const [host, path, expected] of [
+  [staticHost, asset, 200],
+  [staticHost, '/og/en/changelog.png', 200],
+  [staticHost, `/engine/${engine}`, 200],
+  [pageHost, '/licenses/third-party-notices.txt', 200],
+  [pageHost, '/assets/missing.js', 404],
+  [pageHost, '/licenses/missing.txt', 404],
+]) {
+  const { status, robots } = await onHost(host, path)
+  assert.equal(status, expected, `www ${path}`)
+  assert.match(robots.join(' | '), /^noindex(?:, nofollow)?$/, `www ${path} 的不收录标记`)
 }
 
 const health = await expectStatus('/api/health', 200)

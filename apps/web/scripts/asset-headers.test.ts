@@ -34,8 +34,9 @@ it('整站不收录时每个静态目录都带一个收录标记；放开后页�
     return found.sort()
   }
   // 新增静态目录时也要在 public/_headers 写 X-Robots-Tag，写法见文件开头
-  expect(marked(false)).toEqual([...STATIC_FILES].sort())
-  expect(marked(true)).toEqual(['/engine/*', '/fonts/share-card/*', '/og/*'])
+  const www = 'https://www.pawnhabit.com/*'
+  expect(marked(false)).toEqual([...STATIC_FILES, www].sort())
+  expect(marked(true)).toEqual(['/engine/*', '/fonts/share-card/*', '/og/*', www])
 })
 
 describe('真实 workerd 按仓库的路由规则与 _headers 应答', () => {

@@ -425,6 +425,33 @@ for (const [name, change, expected] of CASES)
     assert.match(found[0], expected)
   })
 
+test('www 域名、APP_URL 与 _headers 的主机名要一致', () => {
+  const WWW = 'https://www.app.acme.dev/*\n  ! X-Robots-Tag\n  X-Robots-Tag: noindex\n'
+  const found = (headers, appUrl = 'https://app.acme.dev') =>
+    problems((configs) => {
+      configs.main.env.production.vars = { APP_URL: appUrl }
+      configs.front.env.production.routes.push({ pattern: 'www.app.acme.dev', custom_domain: true })
+      configs.headers = headers
+    })
+  assert.deepEqual(found(WWW), [])
+  assert.match(found('').join('\n'), /_headers 缺少 https:\/\/www\.app\.acme\.dev\/\*/)
+  assert.match(
+    found(WWW.replace('app.', 'old.')).join('\n'),
+    /_headers 里的 www\.old\.acme\.dev 不是/,
+  )
+  assert.match(
+    found(WWW, 'https://acme.dev').join('\n'),
+    /APP_URL（https:\/\/acme\.dev）不是同一个站/,
+  )
+  // 没有 www 域名时也不该留着规则
+  assert.match(
+    problems((configs) => {
+      configs.headers = WWW
+    }).join('\n'),
+    /_headers 里的 www\.app\.acme\.dev 不是/,
+  )
+})
+
 test('报出：没有前置；此时写了运行位置另报一条', () => {
   const missing = (placement) =>
     problems((configs) => {

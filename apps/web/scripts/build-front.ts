@@ -2,7 +2,7 @@
 // 与主 Worker 共用 dist/client。不用 Cloudflare Vite 插件的附属 Worker：它只给入口 Worker 配静态资源
 // （https://developers.cloudflare.com/workers/vite-plugin/reference/static-assets/ ，2026-12-24 核对），而主 Worker 要保留自己的一份。
 // 用法：node --experimental-strip-types scripts/build-front.ts（所选环境与 vite build 相同：CLOUDFLARE_ENV）
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { plausibleSite, pvuvSite } from '@pawnhabit/config/analytics'
 import { type BuildResult, build } from 'esbuild'
@@ -58,6 +58,14 @@ export function frontDeployConfig(front: Unstable_Config, mainName: string | und
 /** 静态目录的响应头：放开收录后去掉随整站开关的那几行（public/_headers 里写成 noindex, nofollow 的） */
 export const staticHeaders = (source: string, indexable: boolean) =>
   indexable ? source.replace(/^ +X-Robots-Tag: noindex, nofollow\n/gm, '') : source
+
+/** 静态目录里预渲染出的页面地址：`legal/privacy.html` → `/legal/privacy`，首页为 `/` */
+export const prerenderedPages = (client: string) =>
+  readdirSync(client, { recursive: true })
+    .map((file) => String(file).replaceAll('\\', '/'))
+    .filter((file) => file.endsWith('.html'))
+    .map((file) => `/${file.slice(0, -'.html'.length)}`.replace(/\/index$/, '') || '/')
+    .sort()
 
 export function bundleFront(
   options: {
@@ -116,7 +124,11 @@ export async function buildFront(output: string) {
   const version = resolveAppVersion()
   await bundleFront({
     security: frontSecurity(vars),
-    project: projectFrontConfig({ vars, config: templateConfig }),
+    project: projectFrontConfig({
+      vars,
+      config: templateConfig,
+      prerendered: prerenderedPages(path(`../${output}/client`)),
+    }),
     version,
     outfile: `${out}/index.js`,
     // 前置没有演示代码，标记单独写上，发布脚本才认得出

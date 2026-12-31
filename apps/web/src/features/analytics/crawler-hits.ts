@@ -20,27 +20,17 @@ const TIMEOUT_MS = 3_000
 export interface CrawlerReport {
   /** 没有配置 PVUV_SITE / PVUV_SITES 时为 null */
   readonly site: PvuvSite | null
-  /** 可以上报的公开页面，写法与路由相同（`$slug` 匹配一段） */
+  /** 可以上报的公开页面的真实地址，小写 */
   readonly pages: readonly string[]
 }
 
 /**
- * 上报用的路径：只认登记过的公开页面，其余（接口、分享链接、密钥文件、扫描探测、带编码的写法）返回 null，
- * 所以令牌与密钥不会外发。参数一律不带：里面可能有棋手用户名。
+ * 上报用的路径：只认构建时已知的真实页面，其余（没发布的地址、接口、分享链接、密钥文件、扫描探测）返回 null，
+ * 所以令牌、密钥与访客编的地址都不会外发。参数一律不带：里面可能有棋手用户名。
  */
 export function reportedPage(pathname: string, pages: readonly string[]): string | null {
   const path = pathname.toLowerCase().replace(/(?<=.)\/$/, '')
-  const parts = path.split('/')
-  const known = pages.some((page) => {
-    const route = page.split('/')
-    return (
-      route.length === parts.length &&
-      route.every((part, index) =>
-        part.startsWith('$') ? /^[a-z0-9-]{1,64}$/.test(parts[index] ?? '') : part === parts[index],
-      )
-    )
-  })
-  return known ? path : null
+  return pages.includes(path) ? path : null
 }
 
 /** 失败不重试也不记日志：这是附加统计，爬虫集中抓取时会刷屏 */
