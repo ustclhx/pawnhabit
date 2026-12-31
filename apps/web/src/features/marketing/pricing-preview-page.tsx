@@ -77,7 +77,7 @@ function priceLines(price: PricingPreviewPlan['price'], format: (amount: number)
     period: m.pricing_page_per_month(),
     note:
       price.year === undefined
-        ? m.pricing_page_note_monthly_only()
+        ? m.pricing_preview_note_monthly()
         : m.pricing_page_note_monthly_or_yearly({ price: format(price.year) }),
   }
 }
