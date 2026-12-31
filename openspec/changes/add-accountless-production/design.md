@@ -1,0 +1,253 @@
+## Context
+
+访客请求先到前置程序：有静态页就直接返回，否则转给主程序。主程序入口先校验环境，再装配数据库、缓存、队列和登录，然后交给 TanStack Start。计数程序只提供 Durable Object。
+
+读代码确认的事实：
+
+- `apps/web/src/server/cloudflare/env.ts` 缺 `HYPERDRIVE`、`CACHE`、`EMAIL_QUEUE`、`BETTER_AUTH_SECRET` 任一项，动态请求全部 500，只有 `/pricing` 例外。
+- `/login`、`/register`、`/forgot-password` 会被预渲染，由前置直接返回，主程序拦不到。
+- `/api/admin/observability/sentry-test` 写在 `server.ts` 里，不在路由表中，会直接取数据库。只按路由表关接口会漏掉它。
+- Start 对 `Accept` 不含 HTML 的未知地址返回 406，不是 404。所以不能只把路由去掉，入口要自己给出 404。
+- `auth.enabled` 目前不存在；新增后，只有少数几处入口会读它，现有单元测试和集成测试直接调用业务函数，不经过入口。
+- 导入队列分支会给主程序加 `IMPORT_QUEUE`，类放在计数程序里，不增加第四个程序。
+
+## Goals / Non-Goals
+
+**Goals**
+
+- 三个程序、零数据库即可正式运行，公开功能完整。
+- 账号相关地址统一 404；以后加账号只改配置、补绑定，不改网址。
+- 带账号的站，任何现有保护都不变松。
+
+**Non-Goals**
+
+- 自托管（Node）的零库运行。首版开关只作用于 Cloudflare，自托管构建时打印一行提示，行为不变（见决策 9）。
+- 从产物里删掉账号代码。它们仍会编译进去，只是到不了。
+- 收录、统计、法律页等其他上线事项。
+
+## Decisions
+
+### 1. 用 `template.config.ts` 的 `auth.enabled` 判断
+
+类型和默认值在 `packages/config/src/template.ts`，默认 `true`，与 `billing.enabled`、`credits.enabled`、`marketing.enabled` 写法一致。它是编译期的值，进代码评审，线上改不了。
+
+防误关：`auth.enabled: false` 时，`defineTemplateConfig` 要求下列各项同时关闭，否则构建失败并列出冲突项：`billing`、`credits`、`ai.text`、`ai.image`、`ai.video`、`tenancy.multiTenant`、`features.publicApi`、`features.waitlist`、`features.newsletter`、`marketing.aiEntry`、全部 `plugins`；并要求 `marketing.enabled: true`，否则首页会跳去 `/app`。
+
+防误开、防不一致：`check-wrangler-envs.mjs` 双向核对（决策 5）。只改开关不改绑定，或只删绑定不改开关，都过不了合并前检查。
+
+放弃的做法：
+
+| 做法 | 放弃原因 |
+|---|---|
+| 缺绑定就当作不带账号 | 带账号的站漏配一个绑定，会悄悄变成没有登录的站，正是要防的事 |
+| 环境变量开关 | 线上能改，构建出的静态页与运行时可能不一致 |
+| 沿用本地演示模式 | 按设计禁止上线，产物检查会拦；放开就削弱现有保护 |
+| 把登录方式全关来推断 | 语义含糊，且接口、后台、文件仍在 |
+| 删掉账号代码 | 以后加回来是大改，模板同步处处冲突 |
+
+### 2. 入口按清单放行，默认关闭
+
+新增 `apps/web/src/server/accountless.ts`，在 `server.ts` 里位于错误上报自检、插件、后台守卫之前执行。`auth.enabled` 为 `true` 时它立即放行，后面的流程一行不变。
+
+路径先用框架的 `getNormalizedURL` 规范化，再去掉语言前缀和末尾斜杠，忽略大小写与清单比较。清单只放行，任何比不上的写法都是 404，换编码或大小写绕不过去；公开页的大小写变体仍交给路由器按现状处理。
+
+放行清单在项目自有文件 `apps/web/src/server/accountless-routes.project.ts`：
+
+- 页面：`/`、`/chess-review`、`/chess-weakness-report`、`/blunder-puzzles`、`/pricing`、`/licenses`、`/legal/*`
+- 文件：`/robots.txt`、`/sitemap.xml`、`/llms.txt`、`/indexnow.txt`
+- 接口：`/api/health`、`/api/chess/import`
+- 由自己的功能开关管的静态内容：`/blog/*`、`/docs/*`、`/guides/*`（本站都关着，照旧 404）
+
+server functions 按函数 ID 放行：复用 `PUBLIC_READ_FUNCTIONS` 登记表，去掉 `getSharePage`。
+
+不在清单里的请求：
+
+| 请求 | 响应 |
+|---|---|
+| `/api/*` | 404 JSON，`no-store` |
+| `/_serverFn/*` | 404 文本，`no-store`，与现有未知函数一致 |
+| 其余页面，任何方法 | 改写成对 `/__not-found` 的 HTML GET，得到与其他不存在地址相同的 404 页 |
+
+被关闭的完整范围：
+
+| 类别 | 地址 |
+|---|---|
+| 登录 | `/login`、`/register`、`/forgot-password`、`/reset-password`、`/verify-email`、`/accept-invitation`、`/api/auth/*` |
+| 账号与工作区 | `/account`、`/app`、`/app/*` |
+| 后台 | `/admin`、`/admin/*`（含 `/admin/export/*`）、`/api/admin/observability/sentry-test` |
+| 分享 | `/s/*`、`/share-card/*` |
+| 文件 | `/api/files/uploads`、`/api/files/:id`、`/api/files/:id/complete`、`/api/files/shared/*` |
+| 邮件与候补 | `/newsletter`、`/waitlist`、`/api/newsletter`、`/api/newsletter/confirm`、`/api/newsletter/unsubscribe`、`/api/waitlist`、`/api/waitlist/invitation` |
+| AI、公开接口、支付 | `/api/ai/*`、`/api/v1/*`、`/api/billing/webhooks/*` |
+| 开发用 | `/dev/ui`、`/dev/ui/reader`、`/api/dev/*` |
+| 插件 | 后台 MCP、agents、media、studio 的页面与接口：配置校验要求插件为空，本就不挂载，入口也会拦 |
+| server functions | 登录、账号、工作区、后台、支付、AI、文件、通知、设置、分享、注销、组件预览等目录下的全部函数，以及插件里的函数 |
+
+守住它的测试：列出生成的路由表，每条路由必须在放行清单或明确的关闭清单里，新增路由没归类就失败，并提示改哪个文件。
+
+放弃从路由树过滤（`marketing.enabled` 的做法）：漏掉不在路由表里的接口，且非 HTML 请求会得到 406。放弃逐个路由加判断：要改几十个模板文件，新增的容易漏。
+
+### 3. 登录类静态页和页面请求
+
+- `prerender.ts`：`auth.enabled` 为 `false` 时登录类清单为空。构建和 `check-auth-html.mjs` 用同一份清单，多出一份就构建失败。
+- 公告与代登录横幅由另一分支改成空闲后加载。合并它之后，在 `__root.tsx` 的加载入口处判断开关，关闭时不加载模块、不发请求。
+- 公开页指向 `/login`、`/register`、`/app` 的链接由现有链接检查按死链拦截（本站已是 `enforce`）。
+- 多语言站点关账号时，`localizeRequest` 不读会话，只按地址定语言。
+
+### 4. 环境校验、运行时与健康接口
+
+`env.ts` 在账号打开时逻辑不变。关闭时要求 `APP_URL`、`RATE_LIMITER`，继续执行演示标记和 AI 故障注入校验，不要求登录密钥、人机验证 key 与其余绑定。`IMPORT_QUEUE` 沿用导入队列分支的规则：缺了只影响导入接口；是否漏配由配置检查拦。
+
+另写 `server/cloudflare/accountless-runtime.ts`，只装配公开配置、限流、导入队列、后台任务、版本信息与错误上报。数据库、登录、缓存、文件、队列一被调用就抛错并记日志，不返回假数据。不引用 `demo-runtime.ts` 与 `demo-guard.ts`，演示产物检查保持原样。
+
+健康接口返回：
+
+```json
+{ "status": "ok", "version": "<提交>", "workerVersionId": "…", "front": {}, "pricing": { "pages": [] }, "db": { "status": "disabled" } }
+```
+
+用 `disabled` 而不是 `up`：不谎报，也让发布工具能分清两种站。演示仍是 503。
+
+### 5. 配置与检查脚本
+
+`apps/web/wrangler.jsonc` 的 `env.production`：
+
+- 去掉 `r2_buckets`、`kv_namespaces`、`hyperdrive`、`queues` 及 `R2_*` 变量。
+- `placement` 写 `{ "mode": "off" }`，即不指定运行地区。
+- 保留 `RATE_LIMITER`、`IMPORT_QUEUE`、`version_metadata`、`APP_URL` 与静态资源。
+
+顶层是本地开发和测试用的，绑定全部保留；`apps/jobs/wrangler.jsonc` 不动。
+
+| 脚本 | 账号关闭时 | 账号打开时 |
+|---|---|---|
+| `check-wrangler-envs.mjs` | web 生产段出现数据库、KV、R2、队列、工作流、AI 任一绑定即报错；其余绑定仍须与顶层一致；不比较 web 与 jobs 的站点变量 | 不变 |
+| `resources.mjs` | 只解析 web；没有要查找的资源，不调用接口 | 不变 |
+| `deploy-web.mjs` | 不核对 jobs 产物；健康检查等 `disabled` | 不变 |
+| `wait-healthy.mjs` | 只认 `disabled` | 只认 `up` |
+| `verify-activation.mjs` | 不接受 `--jobs`；健康只认 `disabled`；不统计查库耗时 | `--jobs` 仍必填 |
+
+开关一律从**目标提交**的 `template.config.ts` 读，写法沿用 `oauth-secrets.mjs`（不带发布令牌的子进程）。没有该字段的旧提交按 `true` 处理；读不出就停止，不猜。
+
+不用改：`check-front-worker.mjs`（已接受 `off`；由导入队列分支改）、`check-production-domain.mjs`、`check-site-isolation.mjs`、`check-pricing-html.mjs`、`check-worker-budget.mjs`、`wrangler.limiter.jsonc`、演示与支付检查。
+
+前置的域名现在是占位值，继续由 `check-production-domain.mjs` 拦住发布；填真实域名属于上线步骤，不在本次。
+
+### 6. 本机发布脚本
+
+新增项目自有的 `scripts/deploy/manual-production.project.mjs`，结构参照同模板另一个项目已在用的脚本：外部动作都可注入，便于用假接口测试。
+
+1. 核对凭据、工作区干净。`--commit <提交>` 时在临时工作树里构建，结束后删除。
+2. 目标提交的 `auth.enabled` 必须是 `false`，否则拒绝并提示改用带迁移的发布流程。
+3. 线上健康接口若显示数据库为 `up`，拒绝：说明带账号的版本已经上线，这个脚本会把登录关掉。
+4. 核对生产域名 → 解析资源 → `deploy-web check`（域名归属）。
+5. 删除旧产物 → 构建 → 核对产物里的提交号 → `check-build`。
+6. `deploy-web deploy`：计数程序 → 主程序 → 前置，顺序和逐步健康检查沿用现有逻辑。
+7. `verify-activation` → 站点隔离 → 逐页冒烟 → 关闭的地址抽查 404 → 价格页。
+
+任一步失败立即停止。凭据只读环境变量 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`，不打印。
+
+`deploy-production.yml` 不改。它在本站会因缺少迁移凭据在改动线上之前失败；加账号后直接可用。
+
+### 7. 两种构建怎么同时测
+
+| 检查 | 用哪种 | 怎么打开账号 |
+|---|---|---|
+| 单元、集成测试 | 不受影响；新逻辑两种取值都测 | 测试传入配置 |
+| 本地 e2e、冒烟、Nightly 全量 | 带账号 | 新增 `e2e/accounts-fixture.ts`，与现有两步验证用例同法，只在本地开发服务器里替换配置；不能用于构建 |
+| `test:front`（登录、限流、缺绑定 500） | 带账号的正式构建 | 新增 `scripts/ci/with-accounts.mjs <命令>`：临时改写配置，结束或中断后恢复，与 `without-plugins.mjs` 同法 |
+| 链接、演示、体积、GEO | 不带账号，即真正要发布的配置 | 不需要 |
+| 新增 `test:accountless` | 不带账号的正式构建 | 不需要 |
+| 新增浏览器用例 | 不带账号 | 不需要 |
+
+配置里的开关打开后，衍生项目自己就是带账号的站时，两个工具都是空操作。
+
+`test:accountless` 启动三个构建产物，把主程序绑定裁成 `env.production` 声明的那些，不提供任何数据库地址和密钥，然后逐个地址核对：公开地址 200，决策 2 表中每个地址 404，变体（末尾斜杠、大小写、编码、不同 `Accept`、POST）不出现 5xx；日志里没有未处理异常；导入接口用假平台应答。另起一次缺 `RATE_LIMITER` 的，确认拒绝启动。
+
+浏览器用例打开五个公开页，等到空闲后，断言没有发往 `/api/auth`、未放行函数的请求。
+
+**耗时。** 依据 2026-12-31 两次 CI 记录：构建作业全程约 2.5 分钟，其中无缓存的构建 16 秒、`test:front` 34–37 秒；整套 CI 的时长由 `test-web`（约 9.6 分钟）决定。
+
+- 构建作业：多构建一次约 16 秒，`test:accountless` 估计 20–30 秒，合计多约 40–50 秒。
+- 冒烟作业：浏览器用例估计多 20–30 秒。
+- 两个作业都与 `test-web` 并行，整套 CI 的等待时间预计不变。
+- Nightly 只替换配置，不加轮次，预计不变。
+
+“估计”两项实现后以实测替换。不新增 CI 作业，所以 `tested`、`result` 的依赖列表不用动。
+
+### 8. 改动清单与同步冲突面
+
+| 文件 | 改动 | 冲突 |
+|---|---|---|
+| `packages/config/src/template.ts` | 字段、默认值、跨项校验 | 低：各一处追加 |
+| `apps/web/src/server.ts` | 选择运行时、调用拦截 | 中：入口常改，控制在十几行；导入队列分支也改它 |
+| `apps/web/src/server/cloudflare/env.ts` | 关闭时用较小的校验 | 低 |
+| `apps/web/src/server/health.ts`、`routes/api/health.ts` | `disabled` 返回 | 低 |
+| `apps/web/src/features/marketing/prerender.ts` | 登录类清单为空 | 低 |
+| `apps/web/src/features/i18n/request.server.ts` | 不读会话 | 低 |
+| `apps/web/src/routes/__root.tsx` | 横幅加载判断 | 中：等横幅分支合并后再改 |
+| 决策 5 的五个脚本 | 按开关分支 | 中：发布脚本会随模板更新 |
+| `e2e/*/vite.ts` 与 `e2e/*.vite.ts` | 各加一行替换配置 | 低 |
+| `.github/workflows/ci.yml`、`docs/ci.md` | 构建、冒烟作业加步骤 | 低 |
+| `scripts/template-sync/merge.mjs` | 登记项目自有的放行清单 | 低 |
+| `apps/web/wrangler.jsonc`、`template.config.ts` | 本站的值 | 本就由项目维护 |
+
+新文件不冲突：`accountless.ts`、`accountless-runtime.ts`、放行清单、发布脚本及各自测试。
+
+建议上线稳定后把通用部分反馈给模板；合入模板后，本站只剩自己的配置、放行清单和发布脚本。反馈属于对外动作，由协调者另定。
+
+### 9. 自托管保持原样
+
+自托管的检查会在 main 上自动构建镜像并走登录验收。首版若让开关作用于它，要么这些检查失败，要么还得改一套镜像流程，而本站不用自托管。所以 `auth.enabled: false` 不影响自托管，构建时打印提示，并在配置注释和项目结构文档写明。
+
+### 10. 以后加账号
+
+1. `template.config.ts` 改 `auth.enabled: true`，按需打开登录方式。
+2. `apps/web/wrangler.jsonc` 生产段补回 R2、KV、Hyperdrive、队列及 `R2_*` 变量，`placement` 填数据库所在地区。少补一项，合并前检查就报错。
+3. 准备数据库、队列和密钥，发布 jobs，走 `deploy-production.yml`（含迁移）。
+4. 接口、页面和网址都已存在，不用改。公开页要不要加登录入口，另做设计。
+
+主程序、前置、计数程序沿用原名，是升级而不是新建。首次切换不能同时改运行地区的限制只针对没有前置的旧结构，这里不触发。
+
+## Risks / Trade-offs
+
+- [新公开页忘了登记，线上 404] → 路由归类测试在合并前失败，报错写明改哪个文件。
+- [拦截漏掉某个读库的路径] → 默认关闭；零库逐地址检查；运行时取库即抛错并记日志，不会悄悄返回假数据。
+- [带账号的站误设为关闭] → 生产段仍有数据库绑定，配置检查报错；收费、插件等开着，构建失败；本机脚本见到线上数据库为 `up` 也拒绝。
+- [账号代码长期没人跑而失效] → 单元、集成、冒烟、`test:front` 和 Nightly 继续在带账号的配置下跑。
+- [账号代码的静态脚本仍可下载] → 源码本就公开，不含密钥，服务端接口全部 404，接受。
+- [临时改写配置时被强杀，留下改动] → 恢复逻辑覆盖正常退出与中断；强杀后 `git status` 能看出来，发布脚本拒绝在不干净的工作区运行。
+- [计数程序成为导入接口的依赖] → 与带账号时相同；其余公开页不依赖它。
+
+## Migration Plan
+
+1. 等横幅与导入队列分支合并后合一次 main，再接 `__root.tsx` 与新绑定。
+2. 合并本变更不影响线上，因为还没有上线。
+3. 首次上线由协调者安排：填真实域名、准备凭据、运行本机脚本。
+
+退回：
+
+- 发布前失败：线上没有变化。
+- 发布中途失败：脚本停下并说明停在哪，处理后重跑会按当时的域名归属继续。
+- 发布后有问题：`--commit <上一个正常提交>` 重新发布旧版本；没有数据库，不涉及数据兼容。首次上线没有旧提交可退，只能修复后重发。
+- 放弃本方案：改回 `auth.enabled: true` 并恢复生产绑定。
+
+## 验收标准
+
+1. 三个构建产物在没有数据库、KV、R2、队列、jobs 和登录密钥时启动，决策 2 的公开地址全部 200。
+2. 决策 2 的关闭地址全部 404，没有 5xx；浏览器用例没有多余请求。
+3. 账号打开时，逐个去掉 `HYPERDRIVE`、`CACHE`、`EMAIL_QUEUE`、`RATE_LIMITER`、`BETTER_AUTH_SECRET`，动态请求仍返回 500；生产段缺绑定时配置检查仍报错。
+4. 占位域名、演示产物、支付与环境校验的现有测试全部通过，断言不放宽。
+5. 发布脚本用假接口跑通正常、每一步失败即停、退回指定提交三类；失败点之后没有任何写入。
+6. check、typecheck、依赖检查、完整测试、构建、体积、GEO 通过；首页脚本不超过 220,000 B；棋类用例 163/163 连续 3 轮。
+7. 全程不访问线上 Cloudflare、域名和密钥。
+
+## Open Questions
+
+需要协调者定，括号里是推荐：
+
+1. 开关用 `auth.enabled`，默认 `true`（推荐）。
+2. `/s/*` 与分享图一并关闭（推荐；它们依赖数据库，以后随账号恢复）。
+3. 两种构建都在合并前跑，不只放 Nightly（推荐；整套 CI 等待时间预计不变）。
+4. 不带账号时健康接口返回 200 与 `disabled`（推荐；外部监控若写死 `up` 需要知会）。
+5. 自托管首版不受开关影响（推荐）。
+6. 本机发布脚本另建项目自有文件，不改 `deploy-production.yml`（推荐）。
