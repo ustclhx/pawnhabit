@@ -62,7 +62,8 @@ function localizeSiteRequest(
       url.pathname.startsWith(SERVER_FN_PREFIX) &&
       request.headers.get(PUBLIC_READ_HEADER) === '1' &&
       isPublicReadFunctionId(url.pathname.slice(SERVER_FN_PREFIX.length).split('/')[0] ?? '')
-    if (!publicRead && usesAccountLocale(source)) {
+    // 不带账号的站没有会话可读
+    if (templateConfig.auth.enabled && !publicRead && usesAccountLocale(source)) {
       try {
         const read = readRequestSession({
           auth: runtime.auth,

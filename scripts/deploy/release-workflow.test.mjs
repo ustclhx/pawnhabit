@@ -221,6 +221,11 @@ function writeCheckout(
   }
   if (jobsEntry) write('../jobs/dist/index.js', '')
   write('dist/server/wrangler.json', main)
+  // 默认没有启用第三方登录：密钥名称的各种写法在 deploy-web.test.mjs 里测
+  writeFileSync(
+    join(root, 'template.config.ts'),
+    `export default { auth: { oauth: ${JSON.stringify(oauth)} } }\n`,
+  )
   if (legacy) return
   const front = {
     name: frontName,
@@ -228,11 +233,6 @@ function writeCheckout(
     services: [{ binding: 'MAIN', service: main.name }],
     ...(frontSecrets && { secrets: { required: frontSecrets } }),
   }
-  // 默认没有启用第三方登录：密钥名称的各种写法在 deploy-web.test.mjs 里测
-  writeFileSync(
-    join(root, 'template.config.ts'),
-    `export default { auth: { oauth: ${JSON.stringify(oauth)} } }\n`,
-  )
   write('wrangler.front.jsonc', { name: 'web-front', env: { [environment]: front } })
   write('dist/front/wrangler.json', {
     ...front,

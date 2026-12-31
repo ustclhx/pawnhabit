@@ -298,6 +298,12 @@ export interface TemplateConfig<L extends string = string> {
     readonly maxWorkspacesPerUser: number
   }
   readonly auth: {
+    /**
+     * 本站是否带账号，默认带。`false` 时只留公开页面与公开接口（apps/web/src/server/accountless-routes.project.ts），
+     * 登录、账号、工作区、后台及它们的接口一律 404，正式部署不需要数据库、KV、R2、队列、jobs 与登录密钥。
+     * 只能在这里显式关闭，不会因为缺绑定而自动关闭；只支持 Cloudflare，不支持自托管（docs/02-project-structure.md §7）。
+     */
+    readonly enabled: boolean
     readonly emailPassword: boolean
     /**
      * 邮箱密码注册是否必须先验证邮箱才能登录。默认否：注册不发验证邮件，
@@ -531,6 +537,7 @@ export const templateConfigDefaults = {
   },
   tenancy: { multiTenant: false, maxWorkspacesPerUser: 5 },
   auth: {
+    enabled: true,
     emailPassword: true,
     requireEmailVerification: false,
     emailOtp: true,
@@ -622,6 +629,37 @@ export const templateConfigDefaults = {
     clarityProjectId: '',
   },
 } as const satisfies Omit<TemplateConfig<DefaultLocale>, 'app'>
+
+/** 不带账号的站没有数据库、队列与登录：依赖它们的功能必须一起关，冲突项一次列全 */
+function validateAccountless(config: TemplateConfig) {
+  if (typeof config.auth.enabled !== 'boolean')
+    throw new RangeError('template config: auth.enabled must be a boolean')
+  if (config.auth.enabled) return
+  const conflicts = [
+    ...Object.entries({
+      'billing.enabled': config.billing.enabled,
+      'credits.enabled': config.credits.enabled,
+      'credits.dailyEnabled': config.credits.dailyEnabled,
+      'ai.text.enabled': config.ai.text.enabled,
+      'ai.image': config.ai.image,
+      'ai.video': config.ai.video,
+      'tenancy.multiTenant': config.tenancy.multiTenant,
+      'features.publicApi': config.features.publicApi,
+      'features.waitlist': config.features.waitlist,
+      'features.newsletter': config.features.newsletter,
+      'marketing.aiEntry.enabled': config.marketing.aiEntry.enabled,
+    })
+      .filter(([, enabled]) => enabled)
+      .map(([name]) => `${name} must be false`),
+    ...Object.keys(config.plugins).map((id) => `plugins.${id} must be removed`),
+    // 关掉营销页时首页会跳去 /app
+    ...(config.marketing.enabled ? [] : ['marketing.enabled must be true']),
+  ]
+  if (conflicts.length)
+    throw new RangeError(
+      `template config: auth.enabled is false, so these must change too (they need accounts or a database): ${conflicts.join('; ')}`,
+    )
+}
 
 /** 每种语言下文案都非空（字符串形式视为所有语言共用） */
 function filled(text: LocalizedText, locales: readonly string[]): boolean {
@@ -1039,6 +1077,7 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
     if (typeof section !== 'object' || section === null || Array.isArray(section))
       throw new RangeError(`template config: plugins.${id} must be an object (use {} for defaults)`)
   }
+  validateAccountless(config)
   // 多站部署下 plugins.studio.sites 的键必须是顶层 sites 的子集且不得使用保留键 default，避免写出无法作为 MCP 参数的站点归属
   const studioSites = (config.plugins.studio as { sites?: unknown } | undefined)?.sites
   if (

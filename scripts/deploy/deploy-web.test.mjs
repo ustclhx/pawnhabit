@@ -61,6 +61,7 @@ function checkout(
     dist = {},
     frontDist = {},
     oauth = [],
+    accounts,
     limiter = false,
     limiterDist = {},
     jobs = {},
@@ -90,7 +91,7 @@ function checkout(
   }
   writeFileSync(
     join(root, 'template.config.ts'),
-    `export default ${JSON.stringify({ auth: { oauth } })}\n`,
+    `export default ${JSON.stringify({ auth: { oauth, enabled: accounts } })}\n`,
   )
   write('wrangler.deploy.json', { name: 'web', ...top, env: { production: mainSection } })
   write(MAIN_DIST, { ...mainSection, ...dist })
@@ -109,11 +110,13 @@ function checkout(
     write(FRONT_DIST, { ...frontSection, ...frontDist })
   }
   write('../jobs/wrangler.jsonc', jobsSource)
-  write('../jobs/wrangler.deploy.json', {
-    ...jobsTop,
-    env: { production: { name: JOBS, ...jobs } },
-  })
-  if (jobsEntry) write('../jobs/dist/index.js', '')
+  // 不带账号时资源解析不写 jobs 的部署配置，也不构建 jobs
+  if (accounts !== false)
+    write('../jobs/wrangler.deploy.json', {
+      ...jobsTop,
+      env: { production: { name: JOBS, ...jobs } },
+    })
+  if (jobsEntry && accounts !== false) write('../jobs/dist/index.js', '')
   for (const [path, text] of Object.entries(files)) write(join('dist', path), text)
   return root
 }
@@ -1606,4 +1609,103 @@ test('运行报告：只算本次版本的成功样本；响应头缺失、机�
   assert.match((await report(repeat(15, 'local-ORD'))).join('\n'), /::warning::主 Worker 在 ORD/)
   assert.match((await report(repeat(95))).join('\n'), /::warning::查库中位数 95 ms/)
   assert.equal((await report(repeat(95, null), 'off')).length, 1)
+})
+
+/** 不带账号的站：没有数据库、没有 jobs，运行位置写 off */
+const accountless = (t) =>
+  checkout(t, {
+    accounts: false,
+    limiter: true,
+    placement: OFF,
+    main: { hyperdrive: undefined },
+  })
+const DISABLED = { db: { status: 'disabled' } }
+
+test('不带账号的站：首次上线和日常发布都不需要 jobs 与数据库，部署后核对健康接口写明不带数据库', async (t) => {
+  for (const [state, order] of [
+    [{}, ['limiter', 'web', 'front']],
+    [daily(), ['limiter', 'web', 'front']],
+  ]) {
+    const root = accountless(t)
+    const sim = world({ ...state, health: DISABLED })
+    for (const command of ['check', 'check-build']) {
+      const { code, output } = await exec(command, root, sim)
+      assert.equal(code, 0, output)
+    }
+    const { code, output, deploys } = await exec('deploy', root, sim)
+    assert.equal(code, 0, output)
+    assert.deepEqual(deploys, order)
+  }
+})
+
+test('健康接口的数据库状态与目标提交对不上就停：两种站互不通融', async (t) => {
+  // 目标不带账号，线上却报数据库可用
+  const up = await exec('deploy', accountless(t), world(daily()))
+  assert.equal(up.code, 1, up.output)
+  // 目标带账号，线上报不带数据库
+  const root = checkout(t, { limiter: true })
+  const disabled = await exec('deploy', root, world({ ...daily(), health: DISABLED }))
+  assert.equal(disabled.code, 1, disabled.output)
+})
+
+test('读不出目标提交带不带账号：任何命令都停下，不部署', async (t) => {
+  for (const text of ['export default {}', 'export default { auth: { enabled: "no" } }', 'oops(']) {
+    const root = accountless(t)
+    writeFileSync(join(root, 'template.config.ts'), text)
+    for (const command of ['check', 'check-build', 'deploy']) {
+      const { code, output, deploys } = await exec(command, root, world(daily()))
+      assert.equal(code, 1, output)
+      assert.match(output, /读不出 template\.config\.ts 的 auth\.enabled/)
+      assert.deepEqual(deploys, [])
+    }
+  }
+})
+
+test('不带账号的站发布后核对：只认 disabled，不接受 --jobs；带账号的仍必须给 --jobs', async (t) => {
+  const root = accountless(t)
+  const sim = world({ ...daily(), health: DISABLED })
+  const deployed = await exec('deploy', root, sim)
+  assert.equal(deployed.code, 0, deployed.output)
+  const values = {
+    root,
+    sha: NEW,
+    web: join(root, 'wrangler-web.ndjson'),
+    front: join(root, 'wrangler-front.ndjson'),
+    limiter: join(root, 'wrangler-limiter.ndjson'),
+  }
+  const scope = await verificationScope(values)
+  assert.deepEqual(Object.keys(scope.uploads).sort(), ['front', 'limiter', 'web'])
+  for (const [health, code] of [
+    [DISABLED, 0],
+    [{}, 1],
+    [{ db: { status: 'down' } }, 1],
+  ]) {
+    const live = world({ ...sim.state, health })
+    const lines = []
+    assert.equal(
+      await verifyActivation({
+        api: createCloudflareApi({
+          token: CREDS.CLOUDFLARE_API_TOKEN,
+          accountId: CREDS.CLOUDFLARE_ACCOUNT_ID,
+          fetch: live.fetch,
+        }),
+        healthUrl: `${URL_}/api/health`,
+        attempts: 2,
+        intervalMs: 1,
+        fetch: live.fetch,
+        write: (line) => lines.push(line),
+        ...scope,
+      }),
+      code,
+      lines.join('\n'),
+    )
+  }
+  await assert.rejects(
+    verificationScope({ ...values, jobs: values.web }),
+    /没有 jobs，不要给 --jobs/,
+  )
+  await assert.rejects(
+    verificationScope({ ...values, root: checkout(t, { limiter: true }) }),
+    /必须给 --jobs/,
+  )
 })

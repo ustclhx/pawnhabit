@@ -1,7 +1,7 @@
 import { type Database, pingDatabase, readLastCronAt } from '@pawnhabit/db'
 import type { QueueHealth, SchedulerHealth, TaskHealth } from '@pawnhabit/platform'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { healthResponse } from './health.ts'
+import { accountlessHealthResponse, healthResponse } from './health.ts'
 
 vi.mock('@pawnhabit/db', () => ({
   pingDatabase: vi.fn(),
@@ -229,4 +229,24 @@ it('插件状态只作展示：某插件不可用时仍按依赖结果返回 200
   expect(await down.json()).toMatchObject({ plugins: { 'admin-mcp': 'up' } })
   const none = await healthResponse({ database: () => ({}) as Database, version: 'v', plugins: {} })
   expect(await none.json()).not.toHaveProperty('plugins')
+})
+
+it('不带账号的站返回 200，写明没有数据库，版本字段与带账号时相同', async () => {
+  const identity = {
+    version: 'build-sha',
+    workerVersionId: 'aaaaaaaa-0000-4000-8000-000000000001',
+    front: { version: 'front-sha', workerVersionId: 'aaaaaaaa-0000-4000-8000-000000000002' },
+    pricingPages: [{ path: '/pricing', lang: 'en' }],
+  }
+  const response = accountlessHealthResponse(identity)
+  expect(response.status).toBe(200)
+  expect(response.headers.get('cache-control')).toBe('no-store')
+  const { pricingPages, ...rest } = identity
+  expect(await response.json()).toEqual({
+    status: 'ok',
+    ...rest,
+    pricing: { pages: pricingPages },
+    db: { status: 'disabled' },
+  })
+  expect(pingDatabase).not.toHaveBeenCalled()
 })

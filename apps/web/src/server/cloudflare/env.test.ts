@@ -35,7 +35,12 @@ vi.mock('../template-config.ts', async (original) => {
   return {
     templateConfig: {
       ...templateConfig,
-      auth: { ...templateConfig.auth, oauth: ['google', 'github'], turnstile: true },
+      auth: {
+        ...templateConfig.auth,
+        enabled: true,
+        oauth: ['google', 'github'],
+        turnstile: true,
+      },
       features: { ...templateConfig.features, publicApi: false },
     },
   }

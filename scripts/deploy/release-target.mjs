@@ -25,7 +25,7 @@ import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import { CloudflareApiError } from './cloudflare-api.mjs'
 import { mainBindingProblem } from './front-binding.mjs'
 import { limiterBindingProblem } from './limiter-binding.mjs'
-import { envSection, namingFromWorker } from './resources-lib.mjs'
+import { envSection, namingFromWorker, ResourceConfigError } from './resources-lib.mjs'
 
 export const MAIN_CONFIG = 'apps/web/wrangler.jsonc'
 export const FRONT_CONFIG = 'apps/web/wrangler.front.jsonc'
@@ -58,7 +58,7 @@ export const commitText = (value) => (isCommit(value) ? value : '（没有或格
 
 /** 错误写进日志前的统一出口：只有自己拼的文字原样输出，其他异常正文可能含主机名或凭据，不转发。 */
 export const errorText = (cause) =>
-  cause instanceof ReleaseBlocked || cause instanceof CloudflareApiError
+  [ReleaseBlocked, CloudflareApiError, ResourceConfigError].some((kind) => cause instanceof kind)
     ? cause.message
     : `读取或执行出错${/^E[A-Z]+$/.test(cause?.code ?? '') ? `（${cause.code}）` : ''}`
 

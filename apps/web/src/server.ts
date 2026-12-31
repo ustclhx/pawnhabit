@@ -58,8 +58,10 @@ import { requestLogPath } from './features/seo/request-log-path.ts'
 import workerPlugins from './plugins.worker.gen.ts'
 import { withSecurityNonce } from './security-context.server.ts'
 import { withSecurityHeaders, withStaticSecurityHeaders } from './security-headers.ts'
+import { accountlessRequest, accountlessResponse } from './server/accountless.ts'
 import { createWebAuth } from './server/auth.ts'
 import { createQueueAuthEmailSender, userLocaleByEmail } from './server/auth-email.ts'
+import { createAccountlessRuntime } from './server/cloudflare/accountless-runtime.ts'
 import { staticFileResponse } from './server/cloudflare/assets.ts'
 import { checkEnv, pluginBindingStatus, webEnvSchema } from './server/cloudflare/env.ts'
 import { createPricingRuntime, isPricingPage } from './server/cloudflare/pricing-runtime.ts'
@@ -91,6 +93,17 @@ const worker = instrumentWeb({
   fetch(request, env, ctx) {
     const invalid = checkEnv(env)
     if (invalid) return Promise.resolve(invalid)
+    // 不带账号的站：放在后台自检、插件与后台守卫之前，它们都会读库。密钥文件的地址不在清单里，先判断
+    if (!templateConfig.auth.enabled)
+      return logged(
+        request,
+        async () =>
+          indexNowKeyFile(request, templateConfig, env) ??
+          accountlessResponse(request) ??
+          (await withRequestedPath(request, async () =>
+            localized(gateLocaleRequest(accountlessRequest(request))),
+          )),
+      )
     if (new URL(request.url).pathname === SENTRY_TEST_PATH)
       return sentryTest(request, getWebRuntime())
     return logged(
@@ -159,7 +172,9 @@ export default {
                     background: createCloudflareBackgroundTasks(ctx),
                     front,
                   })
-                : createCloudflareWebRuntime(env, requestMeta, ctx, front),
+                : templateConfig.auth.enabled
+                  ? createCloudflareWebRuntime(env, requestMeta, ctx, front)
+                  : createAccountlessRuntime(env, requestMeta, ctx, front),
               () => worker.fetch(request, env, ctx),
             ))
           // WebSocket 升级（插件前置处理，如 Durable Object 连接）不能重新构造，原样返回

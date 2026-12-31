@@ -4,6 +4,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
 
+const site = vi.hoisted(() => ({ accounts: true }))
+vi.mock('../../server/template-config.ts', async (original) => {
+  const { templateConfig } = await original<typeof import('../../server/template-config.ts')>()
+  const auth = {
+    ...templateConfig.auth,
+    get enabled() {
+      return site.accounts
+    },
+  }
+  return { templateConfig: { ...templateConfig, auth } }
+})
 const router = vi.hoisted(() => ({ pathname: '/blog', invalidate: vi.fn() }))
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
@@ -19,6 +30,7 @@ vi.mock('./marketing-shell.tsx', () => ({
 import { ErrorPage, NotFoundPage } from './not-found.tsx'
 
 beforeEach(() => {
+  site.accounts = true
   router.pathname = '/blog'
 })
 
@@ -38,6 +50,18 @@ describe('兜底错误界面（public-site-availability）', () => {
     router.pathname = '/app/demo'
     const html = renderToStaticMarkup(<ErrorPage />)
     expect(html).toContain(`href="/app">${m.marketing_not_found_home()}`)
+  })
+
+  it.each(['/app', '/account', '/admin'])('不带账号的站没有应用区，%s 一律回首页', (pathname) => {
+    site.accounts = false
+    router.pathname = pathname
+    for (const html of [
+      renderToStaticMarkup(<NotFoundPage />),
+      renderToStaticMarkup(<ErrorPage />),
+    ]) {
+      expect(html).toContain(`href="/">${m.marketing_not_found_home()}`)
+      expect(html).toContain('data-shell')
+    }
   })
 
   it('404 页沿用同一布局', () => {

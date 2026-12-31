@@ -65,6 +65,8 @@ export interface WebRuntime {
   readonly requestMeta: RequestMetadata
   /** 环境校验失败、只渲染定价页（server/cloudflare/pricing-runtime.ts）：应用打不开，购买入口一律关闭 */
   readonly purchaseClosed?: true
+  /** 不带账号的站（server/cloudflare/accountless-runtime.ts）：没有数据库，健康接口不查库 */
+  readonly accountless?: true
   readonly health?: { cache(): Promise<void>; tasks: TaskHealth }
   /** Cloudflare 当前 Worker 版本 ID（version_metadata），由健康接口回报给发布后核对；Node 不装配 */
   readonly workerVersionId?: string

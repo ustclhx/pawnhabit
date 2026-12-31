@@ -82,6 +82,42 @@ test('real web and jobs configs keep production aligned with staging', () => {
   for (const app of ['web', 'jobs']) assert.deepEqual(checkEnvs(app, wrangler(app)), [])
 })
 
+test('不带账号的站：生产多出账号用的绑定、少了还要用的绑定都报错；带账号时照旧要求齐全', () => {
+  const production = (change = () => {}) => {
+    const config = wrangler('web')
+    const section = config.env.production
+    for (const key of ['r2_buckets', 'kv_namespaces', 'hyperdrive', 'queues', 'workflows', 'ai'])
+      delete section[key]
+    change(section)
+    return config
+  }
+  const options = { accounts: false }
+  assert.deepEqual(checkEnvs('web', production(), options), [])
+  for (const [change, binding] of [
+    [(env) => (env.kv_namespaces = [{ binding: 'CACHE', id: '1'.repeat(32) }]), 'kv:CACHE'],
+    [(env) => (env.r2_buckets = [{ binding: 'FILES', bucket_name: 'x' }]), 'r2:FILES'],
+    [
+      (env) => (env.hyperdrive = [{ binding: 'HYPERDRIVE', id: '1'.repeat(32) }]),
+      'hyperdrive:HYPERDRIVE',
+    ],
+  ])
+    assert.ok(
+      checkEnvs('web', production(change), options).some(
+        (line) => line.includes(`has binding ${binding}`) && line.includes('auth.enabled'),
+      ),
+      binding,
+    )
+  const noLimiter = production((env) => delete env.durable_objects)
+  assert.ok(
+    checkEnvs('web', noLimiter, options).some((line) =>
+      /missing binding .*RATE_LIMITER/.test(line),
+    ),
+  )
+  assert.ok(
+    checkEnvs('web', production()).some((line) => line.includes('missing binding kv:CACHE')),
+  )
+})
+
 test('cross-environment fixture is clean before any change', () => {
   assert.deepEqual(checkEnvs('web', webFixture()), [])
 })
@@ -272,6 +308,9 @@ test('check-wrangler-envs fails on a config that cannot be parsed instead of pas
       await mkdir(join(root, 'apps', app), { recursive: true })
       await writeFile(join(root, 'apps', app, 'wrangler.jsonc'), JSON.stringify(wrangler(app)))
     }
+    // 读不出带不带账号时停下，不按其中一种猜
+    assert.throws(() => wranglerEnvProblems(root), /读不出 template\.config\.ts 的 auth\.enabled/)
+    await writeFile(join(root, 'template.config.ts'), 'export default { auth: {} }')
     assert.deepEqual(wranglerEnvProblems(root), [])
     await writeFile(join(root, 'apps/web/wrangler.jsonc'), '{ "name": "web", ')
     assert.match(
@@ -733,6 +772,7 @@ test('发布命令入口按真实文件布局决定是否查预发：有预发�
   })
   const scripts = [
     'scripts/lib/is-main.mjs',
+    'scripts/deploy/accounts.mjs',
     'scripts/deploy/resources-lib.mjs',
     'scripts/production/check-wrangler-envs.mjs',
     'scripts/production/staging-presence.mjs',
