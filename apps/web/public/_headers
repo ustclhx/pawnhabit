@@ -1,0 +1,28 @@
+# https://developers.cloudflare.com/workers/static-assets/headers/ （2026-12-13 核对）
+# 地址里可能有令牌，来源只带域名，与 src/security-headers.ts 一致。经过 Worker 的响应由它补，静态层直接返回的
+# （src/server/static-files.ts）靠这一条。多条规则命中时同名头会用逗号拼起来，下面各条不要再写这个头。
+/*
+  Referrer-Policy: strict-origin
+
+# 规则只按路径生效、不分状态码：缺失的文件要到 Worker 才能得到不缓存的 404，见 wrangler.jsonc 的 run_worker_first。
+
+# Vite 在内容变化时更新文件名，浏览器可直接复用旧地址的资源。
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/og/*
+  Cache-Control: public, max-age=86400
+  X-Robots-Tag: noindex
+  X-Content-Type-Options: nosniff
+
+# 分享卡片字体的文件名固定、内容稳定，与 Node 保持相同的一年缓存。
+/fonts/share-card/*
+  Cache-Control: public, max-age=31536000, immutable
+  X-Robots-Tag: noindex
+  X-Content-Type-Options: nosniff
+
+# 棋局引擎（约 1.8 MB）与它的许可、源码包：目录名带版本号，内容不变，手机只下载一次。升级时换新目录，不能原地覆盖。
+/engine/*
+  Cache-Control: public, max-age=31536000, immutable
+  X-Robots-Tag: noindex
+  X-Content-Type-Options: nosniff

@@ -1,0 +1,275 @@
+{
+  "schema_version": "stage0-sample-3-games-v1",
+  "collected_date_utc": "2026-12-29",
+  "selection_criteria": {
+    "rating_bands": ["800–1100", "1100–1400", "1400–1600"],
+    "move_count_target": "25–45 full moves",
+    "clocks_required": true,
+    "pgn_eval_tags_stripped_in_pgn_files": true,
+    "mistake_taxonomy_covered": ["REPLY", "THREAT", "LOOSE", "CHANCE", "KING", "CONVERT"]
+  },
+  "games": [
+    {
+      "sample_id": "sample-1-800-1100",
+      "rating_band": "800–1100",
+      "platform": "Lichess",
+      "game_id": "QQeF9pDV",
+      "source_url": "https://lichess.org/QQeF9pDV",
+      "pgn_file": "sample-1-800-1100.pgn",
+      "utc_date": "2026.12.29",
+      "utc_time": "07:02:33",
+      "time_control": "600+0",
+      "perf": "rapid",
+      "white": { "handle": "queenliasai", "rating": 958 },
+      "black": { "handle": "venki83", "rating": 970 },
+      "focus_side": "white",
+      "result": "0-1",
+      "termination": "mate",
+      "full_moves": 31,
+      "plies": 62,
+      "has_clocks": true,
+      "clock_coverage": "62/62",
+      "opening": {
+        "eco": "C55",
+        "name": "Italian Game: Two Knights Defense"
+      },
+      "eval_source": "Verified by board replay + local Stockfish in AuditChess (depth 18) and LumiChess",
+      "key_mistakes": [
+        {
+          "move_number": 9,
+          "side": "white",
+          "ply": 17,
+          "san": "Nxe5",
+          "clock": "0:09:02",
+          "category_primary": "REPLY",
+          "category_secondary": ["LOOSE"],
+          "eval_swing": "-0.9 -> -3.8 (AuditChess) / -3.30 (LumiChess)",
+          "brief": "Captures e5 overlooking 9...c6, which attacks the queen on b5 that is defending the knight on e5 (Black immediately wins material)."
+        },
+        {
+          "move_number": 10,
+          "side": "white",
+          "ply": 19,
+          "san": "d3",
+          "clock": "0:08:56",
+          "category_primary": "THREAT",
+          "category_secondary": ["LOOSE"],
+          "eval_swing": "+0.1 -> -3.9 (AuditChess) / -3.95 (LumiChess)",
+          "brief": "After 9...Qe8 adds a second attacker to Ne5 (alongside Bd6), 10.d3 ignores the threat already on the board and loses the knight cleanly to 10...Bxe5."
+        },
+        {
+          "move_number": 13,
+          "side": "white",
+          "ply": 25,
+          "san": "Qb4",
+          "clock": "0:08:24",
+          "category_primary": "THREAT",
+          "category_secondary": ["LOOSE"],
+          "eval_swing": "-5.2 -> -5.4",
+          "brief": "After 12.Nd5 c6 forks Qb5 and Nd5, retreating 13.Qb4 leaves the knight on d5 undefended to 13...cxd5."
+        },
+        {
+          "move_number": 14,
+          "side": "white",
+          "ply": 27,
+          "san": "exd5",
+          "clock": "0:08:21",
+          "category_primary": "REPLY",
+          "category_secondary": ["KING"],
+          "eval_swing": "-5.2 -> -10.0 (AuditChess) / -9.85 (LumiChess)",
+          "brief": "Opens the e-file while White's uncastled king on e1 faces Black's queen on e8 behind Be5; allows a discovered check (14...Bc3+ wins the queen; in-game 14...Bxb2+ 15.Kd1 Bxa1 wins the rook)."
+        },
+        {
+          "move_number": 22,
+          "side": "white",
+          "ply": 43,
+          "san": "Qc5",
+          "clock": "0:06:50",
+          "category_primary": "REPLY",
+          "category_secondary": [],
+          "eval_swing": "-10.4 -> -M8 (AuditChess)",
+          "brief": "Places the queen on a knight fork square, walking straight into 22...Ne4+ 23.Kd3 Nxc5+."
+        }
+      ]
+    },
+    {
+      "sample_id": "sample-2-1100-1400",
+      "rating_band": "1100–1400",
+      "platform": "Lichess",
+      "game_id": "yu1s7VSK",
+      "source_url": "https://lichess.org/yu1s7VSK",
+      "pgn_file": "sample-2-1100-1400.pgn",
+      "utc_date": "2026.12.29",
+      "utc_time": "07:23:19",
+      "time_control": "600+0",
+      "perf": "rapid",
+      "white": { "handle": "SharveshKannan", "rating": 1116 },
+      "black": { "handle": "Varshan18", "rating": 1141 },
+      "focus_side": "white",
+      "result": "0-1",
+      "termination": "mate",
+      "full_moves": 35,
+      "plies": 70,
+      "has_clocks": true,
+      "clock_coverage": "70/70",
+      "opening": {
+        "eco": "B00",
+        "name": "Pirc Defense"
+      },
+      "eval_source": "Verified by board replay + Lichess server Stockfish [%eval] + LumiChess",
+      "key_mistakes": [
+        {
+          "move_number": 13,
+          "side": "black",
+          "ply": 26,
+          "san": "f5",
+          "clock": "0:09:09",
+          "category_primary": "LOOSE",
+          "category_secondary": ["REPLY"],
+          "eval_swing": "-1.16 -> +6.38 (Lichess)",
+          "brief": "Pushing f5 abandons the f7 pawn's defense of e6, allowing 14.Nxe6 forking Black's queen on d8 and rook on f8."
+        },
+        {
+          "move_number": 14,
+          "side": "white",
+          "ply": 27,
+          "san": "N4f3",
+          "clock": "0:09:17",
+          "category_primary": "CHANCE",
+          "category_secondary": [],
+          "eval_swing": "+6.38 -> -0.26 (Lichess)",
+          "brief": "Retreats passively and misses the winning tactic 14.Nxe6! forking Qd8 and Rf8."
+        },
+        {
+          "move_number": 21,
+          "side": "white",
+          "ply": 41,
+          "san": "gxf3",
+          "clock": "0:07:52",
+          "category_primary": "KING",
+          "category_secondary": [],
+          "eval_swing": "-1.45 -> -4.38 (Lichess)",
+          "brief": "Rips open the g-file directly in front of White's castled king on g1 after 20...f3, exposing the king to Black's bishop and rooks."
+        },
+        {
+          "move_number": 27,
+          "side": "white",
+          "ply": 53,
+          "san": "Nc6",
+          "clock": "0:07:18",
+          "category_primary": "REPLY",
+          "category_secondary": ["LOOSE"],
+          "eval_swing": "+1.21 -> -6.06 (Lichess)",
+          "brief": "Attacks Qd8 but misses the queen check-fork 27...Qd5+ 28.f3 Qxc6, losing the undefended knight on c6 for free."
+        },
+        {
+          "move_number": 29,
+          "side": "black",
+          "ply": 58,
+          "san": "Ng4",
+          "clock": "0:07:11",
+          "category_primary": "CONVERT",
+          "category_secondary": ["LOOSE"],
+          "eval_swing": "-6.35 -> -0.01 (Lichess)",
+          "brief": "While completely winning (-6.35), drops the knight to 30.Rxg4 and throws away the entire advantage back to equal."
+        },
+        {
+          "move_number": 31,
+          "side": "white",
+          "ply": 61,
+          "san": "h3",
+          "clock": "0:06:44",
+          "category_primary": "THREAT",
+          "category_secondary": ["KING"],
+          "eval_swing": "-0.06 -> -8.43 (Lichess)",
+          "brief": "Ignores Black's direct kingside threats along the open g-file and pinned f3 pawn (31...Rg3, followed by 32.h4 #-5 and 35...Qg2#)."
+        }
+      ]
+    },
+    {
+      "sample_id": "sample-3-1400-1600",
+      "rating_band": "1400–1600",
+      "platform": "Lichess",
+      "game_id": "V5a7xFwX",
+      "source_url": "https://lichess.org/V5a7xFwX",
+      "pgn_file": "sample-3-1400-1600.pgn",
+      "utc_date": "2026.12.29",
+      "utc_time": "08:02:12",
+      "time_control": "600+0",
+      "perf": "rapid",
+      "white": { "handle": "PhilMac", "rating": 1556 },
+      "black": { "handle": "Sharkupa", "rating": 1547 },
+      "focus_side": "white",
+      "result": "0-1",
+      "termination": "outoftime",
+      "full_moves": 44,
+      "plies": 88,
+      "has_clocks": true,
+      "clock_coverage": "88/88",
+      "opening": {
+        "eco": "D00",
+        "name": "Queen's Pawn Game: Accelerated London System"
+      },
+      "eval_source": "Verified by board replay + Lichess server Stockfish [%eval]",
+      "key_mistakes": [
+        {
+          "move_number": 10,
+          "side": "white",
+          "ply": 19,
+          "san": "Qc3",
+          "clock": "0:07:47",
+          "category_primary": "REPLY",
+          "category_secondary": [],
+          "eval_swing": "+0.83 -> -2.01 (Lichess)",
+          "brief": "Steps the queen onto c3 right into 10...Ne4!, hitting the queen while Black's knight on b4 and queen on a5 dominate the queenside."
+        },
+        {
+          "move_number": 13,
+          "side": "black",
+          "ply": 26,
+          "san": "e6",
+          "clock": "0:05:39",
+          "category_primary": "THREAT",
+          "category_secondary": ["REPLY"],
+          "eval_swing": "-0.01 -> +2.69 (Lichess)",
+          "brief": "Fails to create an escape square for the knight on b4; White immediately plays 14.Ba5, trapping the knight."
+        },
+        {
+          "move_number": 14,
+          "side": "black",
+          "ply": 28,
+          "san": "Nxf2",
+          "clock": "0:04:49",
+          "category_primary": "LOOSE",
+          "category_secondary": [],
+          "eval_swing": "+2.90 -> +5.61 (Lichess)",
+          "brief": "Desperation capture that simply gives up a full piece cleanly after 15.Kxf2."
+        },
+        {
+          "move_number": 36,
+          "side": "white",
+          "ply": 71,
+          "san": "Rh2",
+          "clock": "0:00:45",
+          "scene_note": "time_pressure (0:45 remaining, 10s spent)",
+          "category_primary": "CONVERT",
+          "category_secondary": ["LOOSE"],
+          "eval_swing": "+3.06 -> 0.00 (Lichess)",
+          "brief": "While up a full piece in a winning endgame (+3.06) under <1 min clock pressure, leaves the g3 pawn undefended to 36...Rxg3+!, throwing away the entire winning advantage."
+        },
+        {
+          "move_number": 43,
+          "side": "white",
+          "ply": 85,
+          "san": "Rg1+",
+          "clock": "0:00:13",
+          "scene_note": "severe_time_pressure (0:13 remaining, 1s spent)",
+          "category_primary": "CONVERT",
+          "category_secondary": ["REPLY"],
+          "eval_swing": "-0.13 -> -3.80 (Lichess)",
+          "brief": "Hasty check with 13 seconds left throws away the drawn endgame shortly before White flags on move 44."
+        }
+      ]
+    }
+  ]
+}

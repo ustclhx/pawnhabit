@@ -1,0 +1,335 @@
+import { beforeEach, expect, it, vi } from 'vitest'
+import { cooldownSeconds, createQueues, GAME_LIMIT, importGames } from './import.server.ts'
+import { PlatformQueue } from './queue.server.ts'
+
+const lichessGame = (id: string, change: object = {}) => ({
+  id,
+  variant: 'standard',
+  speed: 'rapid',
+  status: 'mate',
+  lastMoveAt: 1,
+  moves: 'e4 e5',
+  pgn: `[Site "https://lichess.org/${id}"]\n\n1. e4 e5 1-0`,
+  winner: 'white',
+  players: {
+    white: { user: { id: 'someone', name: 'Someone' } },
+    black: { user: { id: 'tester', name: 'Tester' } },
+  },
+  ...change,
+})
+/** 执黑的一方用地址里查询的那个人 */
+const asked = (url: string) => {
+  const name = new URL(url).pathname.split('/').at(-1) ?? ''
+  return {
+    players: {
+      white: { user: { id: 'someone', name: 'Someone' } },
+      black: { user: { id: name, name } },
+    },
+  }
+}
+const ndjson = (...games: object[]) => new Response(games.map((g) => JSON.stringify(g)).join('\n'))
+
+type Handler = (url: string, init?: RequestInit) => Promise<Response> | Response
+const deps = (handler: Handler) => {
+  const calls: { url: string; init?: RequestInit | undefined }[] = []
+  return {
+    calls,
+    queues: createQueues(),
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init })
+      return handler(String(input), init)
+    }) as typeof fetch,
+  }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: 0 })
+  return () => vi.useRealTimers()
+})
+
+it('同一平台先来先办、一次一个；另一个平台不受影响', async () => {
+  const active = { lichess: 0, chess: 0 }
+  let most = 0
+  const order: string[] = []
+  const api = deps(async (url) => {
+    const key = url.includes('lichess') ? 'lichess' : 'chess'
+    active[key] += 1
+    most = Math.max(most, active[key])
+    order.push(new URL(url).pathname.split('/').at(key === 'lichess' ? -1 : -2) ?? '')
+    await new Promise((resolve) => setTimeout(resolve, 1_000))
+    active[key] -= 1
+    return key === 'lichess'
+      ? ndjson(lichessGame('a', asked(url)))
+      : Response.json({ archives: [] })
+  })
+  const jobs = Promise.allSettled([
+    importGames('lichess', 'first', api),
+    importGames('lichess', 'second', api),
+    importGames('lichess', 'third', api),
+    importGames('chess.com', 'other', api),
+  ])
+  await vi.advanceTimersByTimeAsync(500)
+  expect(active).toEqual({ lichess: 1, chess: 1 })
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect((await jobs).map(({ status }) => status)).toEqual([
+    'fulfilled',
+    'fulfilled',
+    'fulfilled',
+    'rejected',
+  ])
+  expect(most).toBe(1)
+  expect(order.filter((name) => /first|second|third/.test(name))).toEqual([
+    'first',
+    'second',
+    'third',
+  ])
+})
+
+it('前一个请求断开后不会一直占着位置', async () => {
+  let release = () => {}
+  const queues = createQueues()
+  // 被 workerd 丢弃的请求：任务永远不结束
+  void queues.lichess.run(() => new Promise<void>((resolve) => (release = resolve)))
+  const next = queues.lichess.run(async () => 'ok')
+  const busy = expect(next).rejects.toMatchObject({ code: 'IMPORT_BUSY', status: 503 })
+  await vi.advanceTimersByTimeAsync(31_000)
+  await busy
+  await vi.advanceTimersByTimeAsync(20_000)
+  await expect(queues.lichess.run(async () => 'ok')).resolves.toBe('ok')
+  release()
+})
+
+it('被当成断开、让出过位置的人回来时重新排队，不会插到别人前面', async () => {
+  let now = 0
+  const wake: (() => void)[] = []
+  const queue = new PlatformQueue(
+    'Lichess',
+    { waitMs: 60_000, holdMs: 10_000 },
+    { now: () => now, sleep: () => new Promise((resolve) => wake.push(resolve)) },
+  )
+  const tick = async () => {
+    for (const resume of wake.splice(0)) resume()
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve()
+  }
+  let active = 0
+  let most = 0
+  const finish: (() => void)[] = []
+  const task = async () => {
+    active += 1
+    most = Math.max(most, active)
+    await new Promise<void>((resolve) => finish.push(resolve))
+    active -= 1
+  }
+  const first = queue.run(task)
+  await tick()
+  const paused = queue.run(task)
+  // paused 停顿 6 秒没有续期；这时来了新人，把它的位置清掉，自己排在 first 之后
+  now = 6_000
+  finish.shift()?.()
+  await first
+  const newcomer = queue.run(task)
+  await tick()
+  expect(active).toBe(1)
+  now = 6_200
+  await tick()
+  finish.shift()?.()
+  await tick()
+  finish.shift()?.()
+  await tick()
+  finish.shift()?.()
+  await Promise.all([paused, newcomer])
+  expect(most).toBe(1)
+})
+
+it('限流看到响应头就生效，不等正文；跳转不跟；正文太大就停', async () => {
+  const never = new Response(new ReadableStream({ start() {} }), {
+    status: 429,
+    headers: { 'retry-after': '90' },
+  })
+  const limited = deps(() => never)
+  await expect(importGames('lichess', 'tester', limited)).rejects.toMatchObject({
+    publicDetails: { retryAfterSeconds: 90 },
+  })
+  await expect(importGames('lichess', 'tester', limited)).rejects.toMatchObject({
+    code: 'RATE_LIMITED',
+  })
+  expect(limited.calls).toHaveLength(1)
+
+  const moved = deps(
+    () => new Response(null, { status: 302, headers: { location: 'https://x.example' } }),
+  )
+  await expect(importGames('lichess', 'tester', moved)).rejects.toMatchObject({
+    code: 'SOURCE_UNAVAILABLE',
+  })
+  expect(moved.calls.map(({ init }) => init?.redirect)).toEqual(['manual'])
+
+  let sent = 0
+  const huge = deps(
+    () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            sent += 1
+            controller.enqueue(new Uint8Array(1_000_000))
+          },
+        }),
+      ),
+  )
+  await expect(importGames('lichess', 'tester', huge)).rejects.toMatchObject({
+    code: 'SOURCE_UNAVAILABLE',
+  })
+  expect(sent).toBeLessThan(25)
+})
+
+it('两方都不是查询的人、或没有棋谱的，不占 30 盘的名额', async () => {
+  const api = deps(() =>
+    ndjson(
+      lichessGame('stranger', { players: { white: { user: { id: 'a', name: 'A' } }, black: {} } }),
+      ...Array.from({ length: 5 }, (_, index) => lichessGame(`bare${index}`, { pgn: undefined })),
+      ...Array.from({ length: GAME_LIMIT }, (_, index) => lichessGame(`good${index}`)),
+    ),
+  )
+  const { games } = await importGames('lichess', 'tester', api)
+  expect(games).toHaveLength(GAME_LIMIT)
+  expect(games.every(({ id }) => id.startsWith('good'))).toBe(true)
+})
+
+it('Lichess 只留下完的标准对局', async () => {
+  const api = deps(() =>
+    ndjson(
+      lichessGame('playing', { status: 'started' }),
+      lichessGame('new', { status: 'created' }),
+      lichessGame('aborted', { status: 'aborted' }),
+      lichessGame('nostart', { status: 'noStart' }),
+      lichessGame('variant', { variant: 'chess960' }),
+      lichessGame('empty', { moves: '' }),
+      lichessGame('good'),
+      lichessGame('drawn', { status: 'draw', winner: undefined }),
+    ),
+  )
+  const { games } = await importGames('lichess', ' Tester ', api)
+  expect(games.map(({ id, side, outcome, opponent }) => [id, side, outcome, opponent])).toEqual([
+    ['good', 'black', 'loss', 'Someone'],
+    ['drawn', 'black', 'draw', 'Someone'],
+  ])
+  const query = new URL(api.calls[0]?.url ?? '').searchParams
+  expect(Object.fromEntries(query)).toMatchObject({ ongoing: 'false', clocks: 'true' })
+})
+
+it('Chess.com 从最近的月份往前取，带可识别的程序名且没有邮箱', async () => {
+  const game = (id: number, rules = 'chess') => ({
+    url: `https://www.chess.com/game/live/${id}`,
+    pgn: '[Site "Chess.com"]\n\n1. e4 e5 1-0',
+    rules,
+    time_class: 'rapid',
+    end_time: id,
+    white: { username: 'Tester', result: 'win' },
+    black: { username: 'Rival', result: 'resigned' },
+  })
+  const api = deps((url) => {
+    if (url.endsWith('/archives'))
+      return Response.json({
+        archives: ['2026/10', '2026/11', '2026/12'].map(
+          (month) => `https://x.example/games/${month}`,
+        ),
+      })
+    return Response.json({
+      games: url.endsWith('/12')
+        ? [game(1), game(2, 'chess960'), game(3)]
+        : Array.from({ length: 50 }, (_, index) => game(100 + index)),
+    })
+  })
+  const { games } = await importGames('chess.com', 'Tester', api)
+  expect(games).toHaveLength(GAME_LIMIT)
+  expect(games.slice(0, 3).map(({ endedAt }) => endedAt)).toEqual([3_000, 1_000, 149_000])
+  expect(games[0]).toMatchObject({ side: 'white', outcome: 'win', opponent: 'Rival' })
+  expect(api.calls.map(({ url }) => new URL(url).pathname)).toEqual([
+    '/pub/player/tester/games/archives',
+    '/pub/player/tester/games/2026/12',
+    '/pub/player/tester/games/2026/11',
+  ])
+  for (const { url, init } of api.calls) {
+    expect(new URL(url).host).toBe('api.chess.com')
+    const agent = new Headers(init?.headers).get('user-agent')
+    expect(agent).toMatch(/^PawnHabit\//)
+    expect(agent).not.toContain('@')
+  }
+})
+
+it('429 后整个平台停至少 60 秒，期间不再发请求，也不连累另一个平台', async () => {
+  let limited = true
+  const api = deps((url) => {
+    if (url.includes('chess.com')) return Response.json({ archives: [] })
+    return limited
+      ? new Response('', { status: 429, headers: { 'retry-after': '5' } })
+      : ndjson(lichessGame('a', asked(url)))
+  })
+  const first = expect(importGames('lichess', 'one', api)).rejects.toMatchObject({
+    code: 'RATE_LIMITED',
+    status: 429,
+    publicDetails: { retryAfterSeconds: 60 },
+  })
+  // 已经在排队的人轮到时也直接得到提示
+  const queued = expect(importGames('lichess', 'two', api)).rejects.toMatchObject({
+    code: 'RATE_LIMITED',
+  })
+  await vi.advanceTimersByTimeAsync(200)
+  await Promise.all([first, queued])
+  limited = false
+  await vi.advanceTimersByTimeAsync(58_000)
+  await expect(importGames('lichess', 'three', api)).rejects.toThrow('Try again in 2 seconds')
+  expect(api.calls).toHaveLength(1)
+  await expect(importGames('chess.com', 'three', api)).rejects.toMatchObject({ code: 'NO_GAMES' })
+  await vi.advanceTimersByTimeAsync(2_000)
+  await expect(importGames('lichess', 'four', api)).resolves.toMatchObject({ username: 'four' })
+})
+
+it('冷却时间取 60 秒与 Retry-After 中较长的，日期写法也认', () => {
+  expect(cooldownSeconds(null)).toBe(60)
+  expect(cooldownSeconds('300')).toBe(300)
+  expect(cooldownSeconds('Thu, 01 Jan 1970 00:02:00 GMT', 0)).toBe(120)
+  expect(cooldownSeconds('soon')).toBe(60)
+})
+
+it('Lichess 多要几局，剔掉变体后仍凑满', async () => {
+  let asked = 0
+  const api = deps((url) => {
+    asked = Number(new URL(url).searchParams.get('max'))
+    return new Response(
+      Array.from({ length: asked }, (_, index) =>
+        JSON.stringify(lichessGame(`g${index}`, index < 4 ? { variant: 'chess960' } : {})),
+      ).join('\n'),
+    )
+  })
+  const { games } = await importGames('lichess', 'Tester', api)
+  expect(asked).toBeGreaterThan(GAME_LIMIT)
+  expect(games).toHaveLength(GAME_LIMIT)
+})
+
+it('用户名不合法时不发请求', async () => {
+  const api = deps(() => new Response())
+  for (const name of ['', '../../etc', 'a b', 'x'.repeat(31), 'name?max=1'])
+    await expect(importGames('lichess', name, api)).rejects.toMatchObject({
+      code: 'INVALID_USERNAME',
+      status: 400,
+    })
+  await expect(importGames('fide', 'tester', api)).rejects.toMatchObject({
+    code: 'INVALID_PLATFORM',
+  })
+  expect(api.calls).toHaveLength(0)
+})
+
+it('没有对局、没有这个人、平台出错、读不懂与超时各有说法', async () => {
+  const fails = (handler: Handler) =>
+    expect(importGames('lichess', 'tester', deps(handler))).rejects
+  await fails(() => ndjson()).toMatchObject({ code: 'NO_GAMES', status: 404 })
+  await fails(() => new Response('', { status: 404 })).toMatchObject({ code: 'PLAYER_NOT_FOUND' })
+  await fails(() => new Response('', { status: 500 })).toMatchObject({ code: 'SOURCE_UNAVAILABLE' })
+  await fails(() => new Response('<html>')).toMatchObject({ code: 'SOURCE_UNAVAILABLE' })
+  await fails(() => {
+    throw new TypeError('network down')
+  }).toMatchObject({ code: 'SOURCE_UNAVAILABLE', status: 502 })
+  await fails(() => {
+    throw new DOMException('timed out', 'TimeoutError')
+  }).toMatchObject({ code: 'SOURCE_TIMEOUT', status: 504 })
+})

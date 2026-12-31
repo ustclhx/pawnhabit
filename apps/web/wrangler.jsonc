@@ -1,0 +1,151 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "pawnhabit-web",
+  // 主 Worker：只处理前置 Worker（wrangler.front.jsonc）转来的请求，先校验环境变量，再交给 TanStack Start（src/server.ts）
+  "main": "./src/server.ts",
+  // 静态文件与 Worker 的分工（scripts/check-static-routing.ts 在构建后核对每个文件的归属）：
+  // 两份配置用同一组规则：访客的请求先由前置按它分流，前置没有的文件再到这里按同样的规则查一次。
+  // - 列在 run_worker_first 里的先到 Worker：预渲染 HTML 要补安全头并过项目闸门；站点图标与 .txt、.xml
+  //   可能按域名改写，也要让服务端统计看到；路径里用 %2x–%7x 转义 ASCII 字符的写法（如 /about%2Ehtml）同样，
+  //   否则静态层会先 307 到真实地址；
+  // - src/server/static-files.ts 登记的（/assets/、/og/、/fonts/share-card/）不列在这里：文件存在由静态层直接返回，
+  //   不经 Worker（目录里的 .html、.txt、.xml 与带转义的地址碰到上一条，仍先到 Worker，内容与缓存不变）；
+  // - 其余地址没有对应的文件，都到 Worker；静态文件缺失时在那里得到不缓存的 404。
+  // 不要写 "/*" 加 "!/assets/*"：被排除的路径不论文件在不在都归静态层，_headers 又只按路径生效，404 会带上一年缓存，
+  // 发版瞬间取不到的脚本会被浏览器记住一年。本地开发不用这些规则（vite.config.ts）。
+  // html_handling 必须为 none：默认值会让静态层把 /about 直接对应到 about.html，绕过 Worker；对应关系在 server/cloudflare/assets.ts。
+  // https://developers.cloudflare.com/workers/static-assets/routing/worker-script/ 与
+  // https://developers.cloudflare.com/workers/versions-and-deployments/version-skew/#requests-for-missing-assets （2026-12-24 核对）
+  "assets": {
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "run_worker_first": [
+      "/favicon.ico",
+      "/*.html",
+      "/*.txt",
+      "/*.xml",
+      "/*%2*",
+      "/*%3*",
+      "/*%4*",
+      "/*%5*",
+      "/*%6*",
+      "/*%7*"
+    ]
+  },
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // 当前 Worker 版本 ID，由 /api/health 回报给发布后核对（scripts/deploy/verify-activation.mjs）；只暴露 id。
+  // version_metadata 不从顶层继承，各环境重复声明。
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
+  // FILES 专用私有桶；顶层由 Miniflare 模拟，预签名配置必须与绑定一致。
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "pawnhabit-files" }],
+  // 本地开发时 localConnectionString 指向主 checkout 的 pawnhabit_dev；
+  // Orca worktree 中由 vite.config.ts 从 .env.worktree 读取
+  // CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE(_CACHED) 覆盖。
+  // 顶层 id 为占位值，只用于本地开发；线上资源见 env 下各环境（docs/07 §0）。
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "00000000000000000000000000000000",
+      "localConnectionString": "postgres://app:app@localhost:5432/pawnhabit_dev"
+    },
+    {
+      "binding": "HYPERDRIVE_CACHED",
+      "id": "00000000000000000000000000000001",
+      "localConnectionString": "postgres://app:app@localhost:5432/pawnhabit_dev"
+    }
+  ],
+  // Workflow 定义在 apps/jobs，这里按 script_name 绑定（docs/02-project-structure.md §2）
+
+  // RATE_LIMITER：全部限流的计数，类在独立的计数 Worker 里（wrangler.limiter.jsonc），script_name 写同一环境的那个；
+  // 限额写在 packages/platform 的 defaultRateLimitPolicies，不在这里。不要用原生 ratelimits，放置后拦不住。
+  // agents 插件（plugins/agents）：每个 agent 对话一个 Durable Object，类由本 Worker 导出（经 plugins.worker.gen.ts）。
+  // 实例只由本 Worker 访问；jobs 不绑定它（web 已绑定 jobs 的 Workflow，反向绑定会形成部署循环依赖）。
+  // durable_objects 不从顶层继承，各环境重复声明。
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "RATE_LIMITER",
+        "class_name": "RateLimitCounter",
+        "script_name": "pawnhabit-web-limiter"
+      }
+    ]
+  },
+  // Durable Object 迁移从顶层继承到各环境；只能追加，已发布的 tag 不能修改或删除。
+  // 追加之后，没有这条迁移的旧提交就发布不上去了（Cloudflare 拒绝）：新类能放进独立 Worker 的，不要加在这里。
+  // 删除类需要 deleted_classes 迁移并会清空全部对话（openspec add-ai-agents Migration Plan）。
+
+  // web 为 producer，apps/jobs 为 consumer
+  "queues": {
+    "producers": [
+      { "binding": "EMAIL_QUEUE", "queue": "pawnhabit-email" },
+      { "binding": "EVENTS_QUEUE", "queue": "pawnhabit-events" }
+    ]
+  },
+  // Better Auth 会话的 secondaryStorage（packages/auth/src/session.ts）；本地由 Miniflare 模拟，id 为占位值
+  "kv_namespaces": [{ "binding": "CACHE", "id": "00000000000000000000000000000002" }],
+  // 本地开发的站点地址；`vite dev` 时由 vite.config.ts 按 .env.worktree 的端口覆盖。
+  // TURNSTILE_SITE_KEY 为 Cloudflare 官方测试 site key（始终通过），与 .dev.vars 中的测试 secret 配对
+  "vars": {
+    "SENTRY_ENVIRONMENT": "development",
+    "PAYMENT_MODE": "test",
+    // 组件预览页 /dev/ui（openspec add-ui-design-system D6）：开发与 staging 开启，production 不设（发布门禁拦截）
+    "UI_PREVIEW": "true",
+    "APP_URL": "http://localhost:3000",
+    "R2_FILES_BUCKET": "pawnhabit-files"
+  },
+  // 每个环境都没有 routes 和公开地址：访客只经前置（wrangler.front.jsonc）进来，域名写在那里。
+  // placement 每个环境都要写明，不放置写 { "mode": "off" }；由 scripts/production/check-front-worker.mjs 检查。
+  // hyperdrive / workflows / queues / kv_namespaces / vars 不会从顶层继承，每个环境都要重新声明。
+  "env": {
+    // add-cloud-production-neon 2.1：生产绑定与 staging（不带预发时为顶层）一一对应，不复用任何 staging ID（production runbook §8.B）。
+    // 不设 PAYMENT_MODE（Q9 前支付关闭）、AI_FAULT_INJECTION（生产禁止）与 UI_PREVIEW（组件预览页生产 404）；Turnstile 站点 pawnhabit-production 仅允许本项目的生产域名。
+    "production": {
+      "name": "pawnhabit-web-production",
+      "observability": { "enabled": true, "head_sampling_rate": 1, "traces": { "enabled": false } },
+      "workers_dev": false,
+      "preview_urls": false,
+      // 占位值：合并前放行，发布前拦住。按数据库所在地区从 scripts/deploy/placement-regions.json 取实测过的地区填上。
+      "placement": { "region": "configure:database-region" },
+
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "pawnhabit-files-production" }],
+      "vars": {
+        "SENTRY_ENVIRONMENT": "production",
+        "PLAUSIBLE_DOMAIN": "",
+        "PLAUSIBLE_HOST": "",
+        // pvuv 的公开 site id，可由 `pnpm growth:provision --only pvuv --write-config` 写入
+        "PVUV_SITE": "",
+        "PVUV_SITES": "",
+        "APP_URL": "https://pawnhabit.com",
+        "AI_TEXT_EGRESS": "direct",
+        "R2_ACCOUNT_ID": "",
+        "R2_FILES_BUCKET": "pawnhabit-files-production"
+      },
+      "kv_namespaces": [{ "binding": "CACHE", "id": "00000000000000000000000000000003" }],
+      "hyperdrive": [
+        // 模板生产资源已于 2026-10-18 拆除（docs/07 §0）：KV 与 Hyperdrive 为占位 ID，
+        // 部署前由 pnpm deploy:resources 按约定名称解析（add-deploy-autoprovision 1.5）。
+        { "binding": "HYPERDRIVE", "id": "00000000000000000000000000000004" },
+        { "binding": "HYPERDRIVE_CACHED", "id": "00000000000000000000000000000005" }
+      ],
+
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "RATE_LIMITER",
+            "class_name": "RateLimitCounter",
+            "script_name": "pawnhabit-web-limiter-production"
+          }
+        ]
+      },
+      "queues": {
+        "producers": [
+          { "binding": "EMAIL_QUEUE", "queue": "pawnhabit-email-production" },
+          { "binding": "EVENTS_QUEUE", "queue": "pawnhabit-events-production" }
+        ]
+      }
+    }
+  }
+}

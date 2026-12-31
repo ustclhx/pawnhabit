@@ -1,0 +1,33 @@
+{
+  "name": "@pawnhabit/billing",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "seed": "node --env-file-if-exists=../../.env.local --experimental-strip-types scripts/seed.ts",
+    "sync": "node --experimental-strip-types scripts/sync.ts",
+    "sync:stripe-live": "node --experimental-strip-types scripts/sync-stripe-live.ts",
+    "check:stripe-webhook": "node --experimental-strip-types scripts/check-stripe-webhook.ts"
+  },
+  "dependencies": {
+    "@pawnhabit/db": "workspace:*",
+    "@pawnhabit/platform": "workspace:*",
+    "stripe": "23.0.0",
+    "drizzle-orm": "^0.45.3",
+    "@pawnhabit/credits": "workspace:*",
+    "@pawnhabit/config": "workspace:*",
+    "@pawnhabit/shared": "workspace:*",
+    "@pawnhabit/entitlements": "workspace:*",
+    "@pawnhabit/auth": "workspace:*",
+    "@pawnhabit/email": "workspace:*"
+  },
+  "devDependencies": {
+    "oxc-parser": "0.152.0",
+    "vitest": "^4.1.11"
+  }
+}

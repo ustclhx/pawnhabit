@@ -1,0 +1,274 @@
+import { AppError } from '@pawnhabit/shared'
+import type { Platform } from '../game/pgn.ts'
+import { type ImportedGame, type ImportResponse, isPlatform, PLATFORM_NAMES } from './games.ts'
+import { PlatformQueue, rateLimited } from './queue.server.ts'
+
+/** 一次给最近几盘：30 局体检要用满 */
+export const GAME_LIMIT = 30
+const REQUEST_TIMEOUT_MS = 15_000
+/** Chess.com 最多要三个请求：月份清单、本月、上月 */
+const MAX_REQUESTS = 3
+/** 正文上限：40 盘带棋钟的棋谱不到 1 MB，一个月的全部对局也远不到这个数 */
+const MAX_BODY_BYTES = 20_000_000
+const MIN_COOLDOWN_SECONDS = 60
+/** 平台要求能认出来访程序；不写任何人的邮箱 */
+const USER_AGENT = 'PawnHabit/1.0 (+https://pawnhabit.com; one request at a time)'
+
+const createQueue = (platform: Platform) =>
+  new PlatformQueue(PLATFORM_NAMES[platform], {
+    waitMs: 30_000,
+    holdMs: MAX_REQUESTS * REQUEST_TIMEOUT_MS + 1_000,
+  })
+
+export const createQueues = (): Record<Platform, PlatformQueue> => ({
+  'chess.com': createQueue('chess.com'),
+  lichess: createQueue('lichess'),
+})
+
+export interface ImportDeps {
+  readonly fetch: typeof fetch
+  readonly queues: Record<Platform, PlatformQueue>
+}
+
+/** 单进程共用：同一平台的所有请求排同一条队 */
+const shared: ImportDeps = {
+  fetch: (input, init) => globalThis.fetch(input, init),
+  queues: createQueues(),
+}
+
+const USERNAME: Record<Platform, RegExp> = {
+  'chess.com': /^[A-Za-z0-9_-]{3,25}$/,
+  lichess: /^[A-Za-z0-9_-]{2,30}$/,
+}
+
+/** Retry-After 是秒数或日期；至少停 60 秒 */
+export function cooldownSeconds(header: string | null, now = Date.now()): number {
+  const seconds = header === null ? 0 : Number(header)
+  const wait = Number.isNaN(seconds) ? (Date.parse(header ?? '') - now) / 1000 : seconds
+  return Math.max(MIN_COOLDOWN_SECONDS, Number.isFinite(wait) ? Math.ceil(wait) : 0)
+}
+
+/** 状态不对就抛出给用户看的错误；限流时让整个平台停一会儿 */
+function refuse(response: Response, platform: Platform, deps: ImportDeps): void {
+  const name = PLATFORM_NAMES[platform]
+  if (response.status === 429) {
+    const seconds = cooldownSeconds(response.headers.get('retry-after'))
+    deps.queues[platform].coolDown(seconds * 1000)
+    throw rateLimited(seconds, name)
+  }
+  if (response.status === 404)
+    throw new AppError(
+      'PLAYER_NOT_FOUND',
+      `We could not find this player on ${name}. Check the spelling, or paste a PGN.`,
+      { status: 404 },
+    )
+  if (!response.ok)
+    throw new AppError(
+      'SOURCE_UNAVAILABLE',
+      `${name} is not available. Try again, or paste a PGN.`,
+      { status: 502, details: { upstreamStatus: response.status } },
+    )
+}
+
+/** 边读边数，超过上限就停；Workers 的内存有限，不能把任意长的正文读进来 */
+async function readBody(response: Response): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) return ''
+  const decoder = new TextDecoder()
+  let text = ''
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return text + decoder.decode()
+    size += value.byteLength
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => undefined)
+      throw new Error('Response body is too large')
+    }
+    text += decoder.decode(value, { stream: true })
+  }
+}
+
+async function request(
+  platform: Platform,
+  url: string,
+  accept: string,
+  deps: ImportDeps,
+): Promise<string> {
+  const name = PLATFORM_NAMES[platform]
+  try {
+    const response = await deps.fetch(url, {
+      headers: { accept, 'user-agent': USER_AGENT },
+      // 只访问写死的两个域名：对方要跳到别处时不跟过去
+      redirect: 'manual',
+      // 正文也算在时限内：Lichess 边查边发，可能连上后很久才发完
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+    // 先看状态再读正文：限流要立刻记下，不能因为正文读不完而丢掉
+    refuse(response, platform, deps)
+    return await readBody(response)
+  } catch (cause) {
+    if (cause instanceof AppError) throw cause
+    const timedOut = cause instanceof Error && cause.name === 'TimeoutError'
+    throw new AppError(
+      timedOut ? 'SOURCE_TIMEOUT' : 'SOURCE_UNAVAILABLE',
+      `${name} ${timedOut ? 'took too long to respond' : 'could not be reached'}. Try again, or paste a PGN.`,
+      { status: timedOut ? 504 : 502, cause },
+    )
+  }
+}
+
+function parseJson<T>(text: string, platform: Platform): T {
+  try {
+    return JSON.parse(text) as T
+  } catch (cause) {
+    throw new AppError(
+      'SOURCE_UNAVAILABLE',
+      `${PLATFORM_NAMES[platform]} sent something we could not read. Try again, or paste a PGN.`,
+      { status: 502, cause },
+    )
+  }
+}
+
+interface LichessGame {
+  id: string
+  variant: string
+  speed: string
+  status: string
+  lastMoveAt: number
+  moves?: string
+  pgn?: string
+  winner?: 'white' | 'black'
+  players: Record<'white' | 'black', { user?: { id: string; name: string }; aiLevel?: number }>
+}
+
+/** 还没下完，或没真正开始就取消的对局 */
+const LICHESS_UNFINISHED = new Set(['created', 'started', 'aborted', 'noStart', 'unknownFinish'])
+
+async function lichessGames(username: string, deps: ImportDeps): Promise<ImportedGame[]> {
+  const query = new URLSearchParams({
+    // 变体和没下完的要剔掉，多要几局才凑得满
+    max: String(GAME_LIMIT + 10),
+    ongoing: 'false',
+    finished: 'true',
+    clocks: 'true',
+    evals: 'false',
+    opening: 'true',
+    pgnInJson: 'true',
+  })
+  const body = await request(
+    'lichess',
+    `https://lichess.org/api/games/user/${encodeURIComponent(username)}?${query}`,
+    'application/x-ndjson',
+    deps,
+  )
+  const id = username.toLowerCase()
+  return body
+    .split('\n')
+    .filter((line) => line.trim())
+    .map((line) => parseJson<LichessGame>(line, 'lichess'))
+    .filter(
+      (game) =>
+        game.variant === 'standard' &&
+        !LICHESS_UNFINISHED.has(game.status) &&
+        game.moves?.trim() &&
+        game.pgn &&
+        [game.players.white, game.players.black].some(({ user }) => user?.id === id),
+    )
+    .slice(0, GAME_LIMIT)
+    .flatMap((game) => {
+      if (!game.pgn) return []
+      const side = game.players.black.user?.id === id ? 'black' : 'white'
+      const opponent = game.players[side === 'white' ? 'black' : 'white']
+      return {
+        id: game.id,
+        endedAt: game.lastMoveAt,
+        side,
+        opponent: opponent.user?.name ?? (opponent.aiLevel ? 'Computer' : 'Anonymous'),
+        outcome: game.winner ? (game.winner === side ? 'win' : 'loss') : 'draw',
+        speed: game.speed,
+        pgn: game.pgn,
+      } satisfies ImportedGame
+    })
+}
+
+interface ChessComGame {
+  url: string
+  pgn?: string
+  rules: string
+  time_class: string
+  end_time: number
+  white: { username: string; result: string }
+  black: { username: string; result: string }
+}
+
+async function chessComGames(username: string, deps: ImportDeps): Promise<ImportedGame[]> {
+  const base = `https://api.chess.com/pub/player/${encodeURIComponent(username.toLowerCase())}/games`
+  const read = async <T>(path: string) =>
+    parseJson<T>(
+      await request('chess.com', `${base}/${path}`, 'application/json', deps),
+      'chess.com',
+    )
+  const { archives = [] } = await read<{ archives?: string[] }>('archives')
+  // 只取月份，地址自己拼：不按对方给的地址发请求
+  const months = archives
+    .flatMap((url) => /\/games\/(\d{4}\/\d{2})$/.exec(url)?.[1] ?? [])
+    .slice(1 - MAX_REQUESTS)
+    .reverse()
+  const found: ImportedGame[] = []
+  for (const month of months) {
+    if (found.length >= GAME_LIMIT) break
+    const { games = [] } = await read<{ games?: ChessComGame[] }>(month)
+    for (const game of games.toReversed()) {
+      if (found.length >= GAME_LIMIT) break
+      // 这个接口只有已结束的对局；没有一步棋的棋谱里找不到「1.」
+      if (game.rules !== 'chess' || !game.pgn || !/^1\. /m.test(game.pgn)) continue
+      const mine = username.toLowerCase()
+      const side =
+        game.black.username.toLowerCase() === mine
+          ? 'black'
+          : game.white.username.toLowerCase() === mine
+            ? 'white'
+            : null
+      if (!side) continue
+      const other = side === 'white' ? 'black' : 'white'
+      found.push({
+        id: game.url,
+        endedAt: game.end_time * 1000,
+        side,
+        opponent: game[other].username,
+        outcome:
+          game[side].result === 'win' ? 'win' : game[other].result === 'win' ? 'loss' : 'draw',
+        speed: game.time_class,
+        pgn: game.pgn,
+      })
+    }
+  }
+  return found
+}
+
+/** 取一位玩家最近下完的标准对局 */
+export async function importGames(
+  platform: unknown,
+  username: string,
+  deps: ImportDeps = shared,
+): Promise<ImportResponse> {
+  if (!isPlatform(platform))
+    throw new AppError('INVALID_PLATFORM', 'Choose Chess.com or Lichess.', { status: 400 })
+  const name = username.trim()
+  if (!USERNAME[platform].test(name))
+    throw new AppError(
+      'INVALID_USERNAME',
+      `This is not a valid ${PLATFORM_NAMES[platform]} username. Use ${platform === 'lichess' ? '2–30' : '3–25'} letters, numbers, - or _.`,
+      { status: 400 },
+    )
+  const load = platform === 'lichess' ? lichessGames : chessComGames
+  const games = await deps.queues[platform].run(() => load(name, deps))
+  if (games.length === 0)
+    throw new AppError(
+      'NO_GAMES',
+      `We found no recent finished standard games for ${name} on ${PLATFORM_NAMES[platform]}. Check the spelling, or paste a PGN.`,
+      { status: 404 },
+    )
+  return { platform, username: name, games }
+}

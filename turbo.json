@@ -1,0 +1,54 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "globalPassThroughEnv": ["ALLOW_TEST_ON_DEV_DATABASE"],
+  // scripts/lib/is-main.mjs：apps/*/scripts 与 packages/*/scripts 的入口判断按相对路径导入（docs/ci.md §3）
+  "globalDependencies": [
+    "tsconfig.base.json",
+    "template.config.ts",
+    "scripts/local-payment-env.*",
+    "scripts/lib/is-main.mjs"
+  ],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      // 决定构建哪个环境、用哪份 wrangler 配置：不同环境的产物不能互相命中缓存
+      "env": ["CLOUDFLARE_ENV", "WRANGLER_DEPLOY_CONFIG"],
+      "outputs": ["dist/**"]
+    },
+    "typecheck": {
+      "dependsOn": ["^typecheck"]
+    },
+    "test": {
+      "env": ["EVIDENCE_DIR"],
+      "dependsOn": ["^typecheck", "^test"]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true
+    },
+    "build:node": {
+      "dependsOn": ["^build:node"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/template.config.ts",
+        "$TURBO_ROOT$/tsconfig.base.json",
+        // 插件源码只经生成的注册文件进入构建，不在 apps 的默认输入内（docs/plugins.md）
+        "$TURBO_ROOT$/plugins/**",
+        "!$TURBO_ROOT$/plugins/*/node_modules/**",
+        "!$TURBO_ROOT$/plugins/*/.turbo/**",
+        "$TURBO_ROOT$/scripts/plugins/**",
+        // 插件校验（scripts/plugins/route-paths.mjs）按它的规则判断语言前缀；只写在这里，
+        // 删掉自托管的项目去掉这个任务后，各应用的 turbo.json 不会再留下它
+        "$TURBO_ROOT$/apps/web/src/features/i18n/locale-url.ts",
+        "!dist/**",
+        "!.output/**",
+        "!src/server/cloudflare/**",
+        "!wrangler.jsonc",
+        "!wrangler.front.jsonc",
+        "!wrangler.limiter.jsonc"
+      ],
+      "outputs": [".output/**"],
+      "env": ["APP_VERSION"]
+    }
+  }
+}

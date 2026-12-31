@@ -1,0 +1,21 @@
+// 仅供 vitest-plugin 集成测试使用的 Worker 配置（compatibility_date 受限于其自带的 workerd 版本）。
+// HYPERDRIVE 的本地连接串由 vitest.config.ts 通过
+// CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE 提供（取自 .env.worktree）；
+// 不可达的 HYPERDRIVE_REFUSED 由 vitest.config.ts 添加。KV 与限流用的 Durable Object 由 Miniflare 在本地运行。
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "pawnhabit-auth-test",
+  "main": "./worker.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "00000000000000000000000000000000" }],
+  "kv_namespaces": [
+    { "binding": "CACHE", "id": "test-cache" },
+    // 始终为空的 KV：对照组（KV 未命中时回退查库）
+    { "binding": "CACHE_EMPTY", "id": "test-cache-empty" }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "RATE_LIMITER", "class_name": "RateLimitCounter" }]
+  },
+  "migrations": [{ "tag": "rate-limit-v1", "new_sqlite_classes": ["RateLimitCounter"] }]
+}

@@ -1,0 +1,91 @@
+import { readFileSync } from 'node:fs'
+import { expect, it } from 'vitest'
+import { bandFor } from './bands.ts'
+import { hashText, PgnError, parseClock, parseGame, parseTimeControl, sameGame } from './pgn.ts'
+
+const data = (name: string) => readFileSync(new URL(`../data/${name}`, import.meta.url), 'utf8')
+
+it.each([
+  ['sample-1-800-1100.pgn', 62, 958, 970, '800–1100', 'checkmate'],
+  ['sample-2-1100-1400.pgn', 70, 1116, 1141, '1100–1400', 'checkmate'],
+  ['sample-3-1400-1600.pgn', null, 1556, 1547, '1400–1600', null],
+] as const)('示例 %s：逐手合法，棋钟与分段齐全', (name, plies, white, black, band, end) => {
+  const game = parseGame(data(name))
+  if (plies) expect(game.moves).toHaveLength(plies)
+  expect([game.white.rating, game.black.rating]).toEqual([white, black])
+  expect(bandFor(game.white.rating)).toBe(band)
+  expect(game).toMatchObject({ platform: 'lichess', result: '0-1', date: '2026-12-29', end })
+  expect(game.moves.every(({ clock, spent }) => clock !== null && spent !== null)).toBe(true)
+})
+
+it('30 局样板每盘都能读，棋钟齐全', () => {
+  const games = data('sample-30-games.pgn')
+    .split(/(?=^\[Event )/m)
+    .filter((text) => text.trim())
+    .map(parseGame)
+  expect(games).toHaveLength(30)
+  expect(games.reduce((sum, game) => sum + game.moves.length, 0)).toBe(1896)
+  expect(games.flatMap((game) => game.moves).every((move) => move.clock !== null)).toBe(true)
+  expect(new Set(games.map((game) => game.hash)).size).toBe(30)
+  // 真的要读完 1896 步，忙碌的机器上几秒钟是正常的
+}, 20_000)
+
+it('同一盘只改注释仍算同一盘；着法、对手、日期或平台地址不同就不是', () => {
+  const text = (extra = '', moves = '1. e4 e5 2. Nf3 Nc6') =>
+    parseGame(`[White "Me"]\n[Black "A"]\n[Date "2026.12.01"]\n${extra}\n${moves} 1-0`)
+  const game = text()
+  const copy = text('', '1. e4 {best by test} e5 2. Nf3 {!} Nc6')
+  expect(copy.hash).not.toBe(game.hash)
+  expect(sameGame(game, copy)).toBe(true)
+  expect(sameGame(game, text('', '1. e4 e5 2. Nf3 Nf6'))).toBe(false)
+  expect(sameGame(game, { ...game, hash: 'x', date: '2026-12-02' })).toBe(false)
+  expect(sameGame(game, { ...game, hash: 'x', black: { name: 'B', rating: null } })).toBe(false)
+  const at = (id: string) => text(`[Link "https://www.chess.com/game/live/${id}"]\n`)
+  expect(sameGame(at('1'), at('2'))).toBe(false)
+})
+
+it('按剩余时间与加秒算出单步用时', () => {
+  const game = parseGame(
+    '[TimeControl "60+2"]\n[Site "Chess.com"]\n[Result "1-0"]\n\n1. e4 {[%clk 0:01:01.5]} e5 {[%clk 0:00:50]} 2. Nf3 {[%clk 0:00:55.1]} 1-0',
+  )
+  expect(game.platform).toBe('chess.com')
+  expect(game.moves.map(({ clock, spent }) => [clock, spent])).toEqual([
+    [61.5, 0.5],
+    [50, 12],
+    [55.1, 8.4],
+  ])
+  expect(parseClock('[%eval 0.3] [%clk 1:02:03]')).toBe(3723)
+  expect(parseTimeControl('1/86400')).toBeNull()
+})
+
+it('没有棋钟和分数的棋谱照样能读', () => {
+  const game = parseGame('1. e4 e5 2. Nf3')
+  expect(game).toMatchObject({ platform: null, white: { name: 'White', rating: null } })
+  expect(game.moves[0]).toMatchObject({ uci: 'e2e4', clock: null, spent: null, forced: false })
+  expect(bandFor(null)).toBe('1100–1400')
+})
+
+it.each([
+  ['', 'finished game first'],
+  ['hello world', '“hello”'],
+  ['1. e4 e5 2. Ke3', '“Ke3”'],
+  ['[Event "x"]\n[Result "1-0"]\n\n1-0', 'no moves'],
+  ['[Event "a"]\n\n1. e4 *\n\n[Event "b"]\n\n1. d4 *', 'more than one game'],
+  ['[Variant "Chess960"]\n\n1. e4 e5 *', 'standard chess'],
+  ['[Site "https://lichess.org/abcdefgh"]\n[Result "*"]\n\n1. e4 e5 *', 'not finished'],
+])('读不了的棋谱给出能看懂的原因：%j', (pgn, reason) => {
+  expect(() => parseGame(pgn)).toThrow(PgnError)
+  expect(() => parseGame(pgn)).toThrow(reason)
+})
+
+it('链接只认对局平台的 https 地址', () => {
+  const url = (site: string) => parseGame(`[Link "${site}"]\n[Result "1-0"]\n\n1. e4 1-0`).url
+  expect(url('https://www.chess.com/game/live/1')).toBe('https://www.chess.com/game/live/1')
+  expect(url('https://chess.com.evil.example/1')).toBeNull()
+  expect(url('javascript:alert(1)')).toBeNull()
+})
+
+it('指纹稳定，换行写法不同算同一盘', () => {
+  expect(parseGame('1. e4\r\ne5').hash).toBe(parseGame('1. e4\ne5\n').hash)
+  expect(hashText('a')).not.toBe(hashText('b'))
+})
