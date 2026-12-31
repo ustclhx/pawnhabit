@@ -100,7 +100,9 @@ describe('不带账号的入口', () => {
     '/api/health',
     '/api/chess/import',
   ])('%s 原样交给框架', async (path) => {
-    expect((await call(path)).status).toBe(200)
+    const response = await call(path)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBeNull()
     expect(routed()).toBe(path)
   })
 
@@ -119,8 +121,8 @@ describe('不带账号的入口', () => {
     '/newsletter',
     '/dev/ui',
     '/not-a-page',
-  ])('%s 换成不存在的页面', async (path) => {
-    await call(path)
+  ])('%s 换成不存在的页面，不缓存', async (path) => {
+    expect((await call(path)).headers.get('cache-control')).toBe('no-store')
     expect(routed()).toBe('/__not-found')
   })
 
@@ -164,8 +166,11 @@ describe('不带账号的入口', () => {
     const share = 'src/features/share-cards/page.functions.ts'
     expect(PUBLIC_READ_FUNCTIONS[share]).toEqual(['getSharePage'])
     expect(ACCOUNTLESS_READ_FUNCTIONS[share]).toBeUndefined()
-    for (const blocked of [id(share, 'getSharePage'), 'unknown', ''])
-      expect((await call(`/_serverFn/${blocked}`)).status, blocked).toBe(404)
+    for (const blocked of [id(share, 'getSharePage'), 'unknown', '']) {
+      const response = await call(`/_serverFn/${blocked}`)
+      expect(response.status, blocked).toBe(404)
+      expect(response.headers.get('cache-control'), blocked).toBe('no-store')
+    }
     expect(routed()).toBeNull()
 
     const path = `/_serverFn/${id('src/features/seo/origin.functions.ts', 'getSeoOrigin')}`

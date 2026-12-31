@@ -1,7 +1,7 @@
 // 不带账号的站（template.config.ts 的 auth.enabled: false）：在构建产物上只给线上真正有的绑定，逐个地址核对。
 // 先 `pnpm build`，再 `pnpm --filter @pawnhabit/web test:accountless`。没有数据库、KV、队列、R2 和任何密钥，不连外部服务。
 import assert from 'node:assert/strict'
-import { cpSync, existsSync, readdirSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import templateConfig from '../../../../template.config.ts'
@@ -110,6 +110,16 @@ const status = JSON.parse(health.body)
 assert.equal(status.status, 'ok')
 assert.deepEqual(status.db, { status: 'disabled' })
 assert.ok(status.version && status.front?.version, '健康接口要有主程序与前置的版本')
+// 发布脚本部署前读产物里的版本记录，记录要与真正运行的版本相同
+for (const [part, version] of [
+  ['server', status.version],
+  ['front', status.front.version],
+])
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(web, 'dist', part, 'version.json'), 'utf8')),
+    { version },
+    `dist/${part} 的版本记录`,
+  )
 
 // 按用户名导入：计数程序里排队、按访客限次。名字与 IP 只用在这里，最后核对它们没有进日志
 const PLAYER = 'Zqxplayer'
@@ -126,6 +136,17 @@ for (let count = 1; count <= 10; count += 1) {
 assert.equal(JSON.parse((await importAs(VISITORS[0], 429)).body).error.code, 'RATE_LIMITED')
 await importAs(VISITORS[1], 200)
 
+/** 页面、接口与函数的 404 都不缓存：以后开放时访客不会还拿到旧的 */
+const expectClosed = async (path, init) => {
+  const response = await fetch(site.url + path, init)
+  await response.body?.cancel()
+  const call = `${init?.method ?? 'GET'} ${path}`
+  if (response.status !== 404) problems.push(`${call} 返回 ${response.status}，应为 404`)
+  if (response.headers.get('cache-control') !== 'no-store')
+    problems.push(
+      `${call} 的 cache-control 是 ${response.headers.get('cache-control')}，应为 no-store`,
+    )
+}
 // 关闭的地址：每个前缀连同下级、各种写法与请求方法都是 404，不露出应用界面
 const closed = CLOSED_ROUTES.flatMap((path) => [path, `${path}/x`])
 const variants = [
@@ -138,23 +159,17 @@ const variants = [
 ]
 for (const path of [...closed, ...variants]) {
   // 末尾斜杠可能先跳到规范地址，跳转后也要是 404
-  const page = await fetch(site.url + path, HTML)
-  await page.body?.cancel()
-  if (page.status !== 404) problems.push(`GET ${path} 返回 ${page.status}，应为 404`)
   for (const init of [
+    HTML,
     { headers: { accept: 'application/json' } },
     { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
-  ]) {
-    const response = await fetch(site.url + path, init)
-    await response.body?.cancel()
-    if (response.status !== 404)
-      problems.push(`${init.method ?? 'GET'} ${path} 返回 ${response.status}，应为 404`)
-  }
+  ])
+    await expectClosed(path, init)
 }
 const missing = await request('/app', HTML)
 assert.match(missing.body, /<a[^>]*href="\/"/, '404 页没有回首页的链接')
 assert.ok(!missing.body.includes('href="/app"'), '404 页指向应用区')
-for (const id of ['a'.repeat(64), 'x']) await expectStatus(`/_serverFn/${id}`, 404)
+for (const id of ['a'.repeat(64), 'x']) await expectClosed(`/_serverFn/${id}`)
 
 assert.deepEqual(problems, [], problems.join('\n'))
 const failures = log

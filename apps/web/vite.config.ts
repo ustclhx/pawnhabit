@@ -4,7 +4,7 @@ import { cloudflare } from '@cloudflare/vite-plugin'
 import { defineConfig, loadEnv } from 'vite'
 import { syncLocalPaymentEnv } from '../../scripts/local-payment-env.mjs'
 import templateConfig from '../../template.config.ts'
-import { resolveAppVersion } from './scripts/app-version.ts'
+import { resolveAppVersion, VERSION_RECORD, versionRecord } from './scripts/app-version.ts'
 import { marketingPerformanceOptions } from './scripts/client-template-config.ts'
 import { demoWorkerConfig, localDemoUrl, webOutput } from './scripts/local-demo-build.mjs'
 import { ogImages } from './scripts/og-images.ts'
@@ -132,6 +132,17 @@ export default defineConfig(({ command, isPreview }) => {
       }),
       // 预渲染用的 preview 以 Cloudflare 插件选中的变量为准，缺失或为空的键用 .dev.vars.example 的假值补齐（CI 无本地变量时全部补齐），不改工作区文件
       demoUrl ? demoDevVars() : prerenderEnvFallback(),
+      {
+        name: 'web:version-record',
+        applyToEnvironment: (environment) => environment.name === 'ssr',
+        generateBundle() {
+          this.emitFile({
+            type: 'asset',
+            fileName: VERSION_RECORD,
+            source: versionRecord(appVersion),
+          })
+        },
+      },
       pricingSnapshotPlugin(
         demoUrl
           ? null

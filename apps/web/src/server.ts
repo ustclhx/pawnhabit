@@ -101,9 +101,7 @@ const worker = instrumentWeb({
         async () =>
           indexNowKeyFile(request, templateConfig, env) ??
           accountlessResponse(request) ??
-          (await withRequestedPath(request, async () =>
-            localized(gateLocaleRequest(accountlessRequest(request))),
-          )),
+          (await accountlessPage(request)),
       )
     if (new URL(request.url).pathname === SENTRY_TEST_PATH)
       return sentryTest(request, getWebRuntime())
@@ -248,11 +246,24 @@ function localized(request: Request): Promise<Response> {
   return localizeRequest(request, getWebRuntime(), () => startHandler(request))
 }
 
+/** 不带账号的站的页面。关闭的页面得到的 404 不缓存：以后开放时，访客不会还看到旧的 404 */
+async function accountlessPage(request: Request): Promise<Response> {
+  const target = accountlessRequest(request)
+  const response = await withRequestedPath(request, async () =>
+    localized(gateLocaleRequest(target)),
+  )
+  return target === request ? response : noStore(response)
+}
+
 /** 环境校验失败时的定价页：不经过插件、后台与公开接口的前置处理；配置修好前的响应一律不缓存 */
 async function degradedPricing(request: Request): Promise<Response> {
   const response = await logged(request, () =>
     withRequestedPath(request, async () => localized(gateLocaleRequest(request))),
   )
+  return noStore(response)
+}
+
+function noStore(response: Response): Response {
   const headers = new Headers(response.headers)
   headers.set('cache-control', 'no-store')
   return new Response(response.body, {

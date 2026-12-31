@@ -2,6 +2,10 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
+/** 主 Worker 与前置 Worker 的产物目录里各有一份，记着写进代码的版本；发布脚本部署前读它 */
+export const VERSION_RECORD = 'version.json'
+export const versionRecord = (version: string) => `${JSON.stringify({ version })}\n`
+
 /** 写进主 Worker 与前置 Worker 的版本，发布后按它核对两者来自同一个提交 */
 export function resolveAppVersion(): string {
   if (process.env.APP_VERSION) return process.env.APP_VERSION

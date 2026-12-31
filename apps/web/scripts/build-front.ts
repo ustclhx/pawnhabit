@@ -13,7 +13,7 @@ import templateConfig from '../../../template.config.ts'
 import { localizedPrivatePaths } from '../src/features/seo/private-paths.ts'
 import { projectFrontConfig } from '../src/front/config.project.ts'
 import type { FrontSecurity } from '../src/security-headers.ts'
-import { resolveAppVersion } from './app-version.ts'
+import { resolveAppVersion, VERSION_RECORD, versionRecord } from './app-version.ts'
 import { DEMO_MARKER } from './check-demo-artifact.mjs'
 import { localDemoUrl } from './local-demo-build.mjs'
 
@@ -106,14 +106,16 @@ export async function buildFront(output: string) {
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
   const vars = main.vars as Record<string, string | undefined>
+  const version = resolveAppVersion()
   await bundleFront({
     security: frontSecurity(vars),
     project: projectFrontConfig({ vars, config: templateConfig }),
-    version: resolveAppVersion(),
+    version,
     outfile: `${out}/index.js`,
     // 前置没有演示代码，标记单独写上，发布脚本才认得出
     ...(localDemoUrl() ? { banner: `// ${DEMO_MARKER}` } : {}),
   })
+  writeFileSync(`${out}/${VERSION_RECORD}`, versionRecord(version))
   console.log(`前置 Worker 已打包：${config.name} → ${main.name}`)
   return config
 }

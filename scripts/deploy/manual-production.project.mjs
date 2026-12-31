@@ -4,17 +4,10 @@
 // 带账号的提交、线上已经带账号的站一律拒绝，改用那个工作流。任一步失败立即停止，不再往下写。
 // 用法（仓库根）：CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID 放在环境变量里，gh 已登录；脚本不打印凭据。
 //   node scripts/deploy/manual-production.project.mjs                  发布当前提交
-//   node scripts/deploy/manual-production.project.mjs --commit <提交>   发布或退回到指定提交（在临时检出里构建，结束后删除）
+//   node scripts/deploy/manual-production.project.mjs --commit <提交>   发布或退回到指定提交
+// 两种写法都在按完整提交号新建的临时检出里安装、构建和部署，结束后删除。同一台机器同时只能有一次发布；只从这一台机器发。
 import { execFileSync, spawnSync } from 'node:child_process'
-import {
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-} from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -23,6 +16,7 @@ import { isMain } from '../lib/is-main.mjs'
 import { parseJsonc } from '../production/check-wrangler-envs.mjs'
 import { checkCi, isOnMainViaGit } from '../production/release-policy.mjs'
 import { accountsEnabled } from './accounts.mjs'
+import { acquireReleaseLock } from './release-lock.project.mjs'
 
 /** 首个可发布的版本就有的页面；以后新增的不加进来，否则退回旧提交会误报（新页面由站点地图核对覆盖） */
 export const SMOKE_PATHS = [
@@ -62,15 +56,6 @@ export function importQueueProblems(main, limiter) {
   if (!limiter.migrations?.some((item) => item.new_sqlite_classes?.includes(IMPORT_QUEUE_CLASS)))
     problems.push(`计数程序的 migrations 里没有新建 ${IMPORT_QUEUE_CLASS} 的一条`)
   return problems
-}
-
-/** 目录里任一代码文件含该文本 */
-function dirContains(dir, text) {
-  return readdirSync(dir).some((name) => {
-    const path = join(dir, name)
-    if (statSync(path).isDirectory()) return dirContains(path, text)
-    return /\.(m?js|json)$/.test(name) && readFileSync(path, 'utf8').includes(text)
-  })
 }
 
 /** origin 地址里的 owner/repo */
@@ -114,7 +99,15 @@ export const defaultIo = {
   readJson: (path) => JSON.parse(readFileSync(path, 'utf8')),
   remove: (path) => rmSync(path, { recursive: true, force: true }),
   temp: (name) => realpathSync(mkdtempSync(join(tmpdir(), name))),
-  dirContains,
+  /** 锁放在各工作树共用的 git 目录 */
+  lock: (root, sha) =>
+    acquireReleaseLock(
+      join(
+        defaultIo.git(['rev-parse', '--path-format=absolute', '--git-common-dir'], root),
+        'manual-production.lock',
+      ),
+      sha,
+    ),
   fetch: (url) =>
     fetch(url, {
       cache: 'no-store',
@@ -125,27 +118,34 @@ export const defaultIo = {
 }
 
 /** `root` 是发布工具所在的检出，`commit` 不填时发布它的当前提交。 */
-export async function releaseProduction({ root, env, commit, io = defaultIo }) {
+export async function releaseProduction({ root, env, commit = 'HEAD', io = defaultIo }) {
   for (const name of CREDENTIALS) if (!env[name]) throw new ReleaseError(`没有设置 ${name}`)
-  if (io.git(['status', '--porcelain'], root) !== '')
-    throw new ReleaseError('工作区有未提交的改动，先提交再发布')
-  const sha = io.git(
-    ['rev-parse', '--verify', '--end-of-options', `${commit ?? 'HEAD'}^{commit}`],
-    root,
-  )
-  io.git(['fetch', '--quiet', 'origin', 'main'], root)
-  if (!(await io.verified(sha, root)))
-    throw new ReleaseError(`${sha} 不在 main 上，或 main 的 CI 没有成功，不能发布`)
-  const credentials = Object.fromEntries(CREDENTIALS.map((name) => [name, env[name]]))
-  if (!commit) return publish({ root, target: root, sha, credentials, io })
+  const sha = io.git(['rev-parse', '--verify', '--end-of-options', `${commit}^{commit}`], root)
+  const unlock = io.lock(root, sha)
+  try {
+    if (io.git(['status', '--porcelain'], root) !== '')
+      throw new ReleaseError('工作区有未提交的改动，先提交再发布')
+    io.git(['fetch', '--quiet', 'origin', 'main'], root)
+    if (!(await io.verified(sha, root)))
+      throw new ReleaseError(`${sha} 不在 main 上，或 main 的 CI 没有成功，不能发布`)
+    const credentials = Object.fromEntries(CREDENTIALS.map((name) => [name, env[name]]))
+    return await inCheckout({ root, sha, io }, (target) =>
+      publish({ root, target, sha, credentials, io }),
+    )
+  } finally {
+    unlock()
+  }
+}
 
+/** 在该提交的临时检出里执行，结束后删除。原工作区之后的改动进不了构建 */
+async function inCheckout({ root, sha, io }, action) {
   const parent = io.temp('manual-production-target-')
   const target = join(parent, 'checkout')
   try {
     io.git(['worktree', 'add', '--detach', target, sha], root)
     try {
       io.run('pnpm', ['install', '--frozen-lockfile'], { cwd: target })
-      return await publish({ root, target, sha, credentials, io })
+      return await action(target)
     } finally {
       io.git(['worktree', 'remove', '--force', target], root)
     }
@@ -192,27 +192,28 @@ async function publish({ root, target, sha, credentials, io }) {
   tool('deploy/resources.mjs', ['--env', 'production', '--root', target], credentials)
   deployWeb('check')
 
-  // 旧产物先删掉：构建失败时不会留下可被部署的上一版
-  io.remove(join(web, 'dist'))
   io.run('node', ['scripts/plugins/generate.mjs'], { cwd: target })
   io.run('pnpm', ['--filter', '@pawnhabit/web', 'build'], {
     cwd: target,
     env: {
       CLOUDFLARE_ENV: 'production',
       WRANGLER_DEPLOY_CONFIG: 'wrangler.deploy.json',
-      APP_VERSION: sha,
+      // 不指定版本：构建自己读这个检出的提交号，下面据此核对
+      APP_VERSION: '',
     },
   })
-  // 主程序与前置里写的就是这次提交；名称、路由与绑定由 check-build 核对
-  for (const [part, versioned] of [
-    ['server', true],
-    ['front', true],
-    ['limiter', false],
-  ]) {
-    const dist = join(web, 'dist', part)
-    if (!io.exists(join(dist, 'wrangler.json'))) throw new ReleaseError(`缺少构建产物 dist/${part}`)
-    if (versioned && !io.dirContains(dist, sha))
-      throw new ReleaseError(`dist/${part} 不是 ${sha} 的构建产物`)
+  // 主程序与前置构建时各自写下版本（apps/web/scripts/app-version.ts）；名称、路由与绑定由 check-build 核对
+  for (const [part, record] of [
+    ['server', 'version.json'],
+    ['front', 'version.json'],
+    ['limiter', 'wrangler.json'],
+  ])
+    if (!io.exists(join(web, 'dist', part, record)))
+      throw new ReleaseError(`缺少构建产物 dist/${part}/${record}`)
+  for (const part of ['server', 'front']) {
+    const { version } = io.readJson(join(web, 'dist', part, 'version.json'))
+    if (version !== sha)
+      throw new ReleaseError(`dist/${part} 是 ${version} 的构建产物，应为 ${sha}`)
   }
   deployWeb('check-build')
   const built = (part) => io.readJson(join(web, 'dist', part, 'wrangler.json'))
