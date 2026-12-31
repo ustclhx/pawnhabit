@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto'
 import type { Plugin } from 'vite'
-import { PUBLIC_READ_FUNCTIONS } from '../src/server/public-read-functions.ts'
+import {
+  ACCOUNTLESS_READ_FUNCTIONS,
+  PUBLIC_READ_FUNCTIONS,
+} from '../src/server/public-read-functions.ts'
 
 /**
  * 登记的公开读取函数在生产构建里的函数 ID。函数 ID 不改写，沿用 TanStack Start 的默认规则：
@@ -29,7 +32,14 @@ export function publicReadFunctionIds(): Plugin {
   let checked = false
   return {
     name: 'saas:public-read-function-ids',
-    config: () => ({ define: { __PUBLIC_READ_FUNCTION_IDS__: JSON.stringify(ids) } }),
+    config: () => ({
+      define: {
+        __PUBLIC_READ_FUNCTION_IDS__: JSON.stringify(ids),
+        __ACCOUNTLESS_READ_FUNCTION_IDS__: JSON.stringify(
+          publicReadFunctionIdList(ACCOUNTLESS_READ_FUNCTIONS),
+        ),
+      },
+    }),
     // 服务端按框架生成的函数清单（按函数 ID 查找）分发；登记的 ID 不在清单里，说明框架默认 ID 规则变了，
     // 或登记的文件、导出名不存在。只看清单模块本身，注入的 ID 集合不算。
     transform(code, id) {

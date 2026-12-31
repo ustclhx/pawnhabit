@@ -23,6 +23,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { isMain } from '../lib/is-main.mjs'
+import { accountsEnabled } from './accounts.mjs'
 import { CloudflareApiError, createCloudflareApi } from './cloudflare-api.mjs'
 import { placementReference, placementRegion, regionText } from './placement.mjs'
 import {
@@ -108,7 +109,7 @@ async function checkWorker(api, label, upload, timeoutMs) {
  * 线上：同一次请求里 HTTP 200、数据库可用，且各版本与这次上传一致。
  * 给了 `sha` 时还核对提交；有前置时主与前置的提交和版本 ID 都要一致。
  */
-async function checkHealth(fetchImpl, url, uploads, sha, timeoutMs) {
+async function checkHealth(fetchImpl, url, uploads, sha, database, timeoutMs) {
   let body = null
   let status = null
   try {
@@ -125,7 +126,10 @@ async function checkHealth(fetchImpl, url, uploads, sha, timeoutMs) {
   const problems = []
   const add = (text) => problems.push({ kind: 'health', text: `web 健康接口${text}` })
   if (status !== 200) add(`返回 HTTP ${status ?? '无响应'}，应为 200`)
-  else if (body?.db?.status !== 'up') add('显示数据库不可用')
+  else if (body?.db?.status !== database)
+    add(
+      database === 'up' ? '显示数据库不可用' : '没有写明本站不带数据库（db.status 应为 disabled）',
+    )
   const compare = (label, source, versionId) => {
     const reported = source?.workerVersionId
     if (typeof reported !== 'string')
@@ -223,6 +227,7 @@ const PERMISSION_HINT =
  * `checkHealthVersion` 为 false 时（回滚到没有 version_metadata 绑定的旧版本）不探测健康接口，只核对控制面。
  * `sha` 为本次提交，给了就与健康接口回报的提交比对。
  * `domains` 为本次应生效的公开域名，归 `uploads.front`，没有前置时归 `uploads.web`；
+ * `database` 为健康接口应有的数据库状态：带账号的站是 up，不带账号的站是 disabled；
  * `placement` 为配置里的运行位置（placementRegion 的结果），undefined 时不核对。
  * jobs 与 web 必须来自各自的上传输出：两者 Worker 名或版本 ID 相同即拒绝（多半是两步读了同一份输出文件）。
  */
@@ -234,6 +239,7 @@ export async function verifyActivation({
   sha,
   domains = [],
   placement,
+  database = 'up',
   attempts = DEFAULT_ATTEMPTS,
   intervalMs = DEFAULT_INTERVAL_MS,
   timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -322,6 +328,7 @@ export async function verifyActivation({
             healthUrl,
             uploads,
             sha,
+            database,
             Math.min(Math.max(1_000, intervalMs), left),
           )),
         )
@@ -436,7 +443,7 @@ export async function reportRuntime({
 }
 
 const USAGE =
-  'Usage: node scripts/deploy/verify-activation.mjs --jobs <wrangler output file> --web <wrangler output file> [--front <wrangler output file>] [--limiter <wrangler output file>] --health <health URL> [--web-config <dist/server/wrangler.json>] [--sha <commit>] [--root <target checkout>]'
+  'Usage: node scripts/deploy/verify-activation.mjs [--jobs <wrangler output file>] --web <wrangler output file> [--front <wrangler output file>] [--limiter <wrangler output file>] --health <health URL> [--web-config <dist/server/wrangler.json>] [--sha <commit>] [--root <target checkout>]'
 
 /**
  * 读命令行参数：同一参数出现两次直接报错（parseArgs 默认取最后一个，会悄悄换掉前面那份输出文件），
@@ -473,7 +480,8 @@ export function parseCliArgs(args) {
       }
     seen.add(token.name)
   }
-  if (!values.jobs || !values.web || !values.health) return { error: USAGE }
+  // 要不要 --jobs 由目标提交决定（verificationScope）
+  if (!values.web || !values.health) return { error: USAGE }
   if (values.sha !== undefined && !/^[0-9a-f]{40}$/.test(values.sha))
     return { error: '--sha 要写完整的 40 位提交' }
   const outputs = [values.jobs, values.web, values.front, values.limiter]
@@ -491,11 +499,20 @@ export function parseCliArgs(args) {
  * 由目标提交的内容决定核对范围。有 apps/web/wrangler.front.jsonc 就必须核对前置，
  * 缺输出文件、提交或构建产物时报错，不能因为参数写漏而少查；没有时为旧结构，忽略 --front。
  * 计数 Worker 同理：有 wrangler.limiter.jsonc 就必须给 --limiter。
+ * jobs：带账号的提交必须给 --jobs，不带账号的（`auth.enabled: false`）没有 jobs，给了也报错。
  */
 export async function verificationScope(values) {
   const app = join(values.root ?? '.', 'apps', 'web')
+  const accounts = accountsEnabled(values.root ?? '.')
+  if (accounts !== Boolean(values.jobs))
+    throw new ReleaseBlocked(
+      accounts
+        ? '这个提交带账号，必须给 --jobs <jobs 部署的输出文件>'
+        : '这个提交不带账号，没有 jobs，不要给 --jobs',
+    )
+  const database = accounts ? 'up' : 'disabled'
   const uploads = {
-    jobs: parseUpload(await readFile(values.jobs, 'utf8'), 'jobs'),
+    ...(accounts && { jobs: parseUpload(await readFile(values.jobs, 'utf8'), 'jobs') }),
     web: parseUpload(await readFile(values.web, 'utf8'), 'web'),
   }
   if (existsSync(join(app, 'wrangler.limiter.jsonc'))) {
@@ -508,12 +525,14 @@ export async function verificationScope(values) {
   const mainPath = values['web-config'] ?? join(app, 'dist', 'server', 'wrangler.json')
   if (!existsSync(join(app, 'wrangler.front.jsonc'))) {
     // 旧用法不传 --web-config：只核对版本
-    if (!values['web-config']) return { uploads, checkHealthVersion: true, sha: values.sha }
+    if (!values['web-config'])
+      return { uploads, checkHealthVersion: true, sha: values.sha, database }
     const text = await readFile(mainPath, 'utf8')
     return {
       uploads,
       checkHealthVersion: declaresVersionMetadata(text),
       sha: values.sha,
+      database,
       domains: customDomains(JSON.parse(text).routes),
     }
   }
@@ -527,6 +546,7 @@ export async function verificationScope(values) {
     uploads,
     checkHealthVersion: true,
     sha: values.sha,
+    database,
     domains: customDomains(front.routes),
     placement: placementRegion(main.placement),
   }
@@ -545,7 +565,8 @@ if (isMain(import.meta.url)) {
       accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
     })
     process.exitCode = await verifyActivation({ api, healthUrl: values.health, ...scope })
-    if (process.exitCode === 0 && scope.placement) {
+    // 没有数据库就没有查库耗时可报
+    if (process.exitCode === 0 && scope.placement && scope.database === 'up') {
       const lines = await reportRuntime({
         healthUrl: values.health,
         versionId: scope.uploads.web.versionId,

@@ -2,11 +2,9 @@
  * 发布前核对已启用的第三方登录在主 Worker 上有凭据（openspec add-front-worker design 第 13 节）。
  * 预渲染的登录页按模板配置显示按钮，不看线上有没有凭据；缺了时主 Worker 也起不来。只比较名称，不读取也不输出任何值。
  */
-import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { promisify } from 'node:util'
+import { readTemplateConfig } from './accounts.mjs'
 import { ReleaseBlocked } from './release-target.mjs'
 
 const CONFIG = 'template.config.ts'
@@ -17,27 +15,11 @@ export const OAUTH_SECRETS = {
   github: ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'],
 }
 
-/** 目标提交启用的第三方登录。配置是代码，放在不带发布令牌的子进程里读。 */
-async function enabledProviders(root) {
+/** 目标提交启用的第三方登录 */
+function enabledProviders(root) {
   const path = join(root, CONFIG)
   if (!existsSync(path)) throw new ReleaseBlocked(`目标检出里没有 ${CONFIG}`)
-  let providers
-  try {
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      [
-        '--experimental-strip-types',
-        '--input-type=module',
-        '-e',
-        `const { default: config } = await import(${JSON.stringify(pathToFileURL(path).href)})
-process.stdout.write('\\n' + JSON.stringify(config.auth.oauth))`,
-      ],
-      { cwd: root, env: { PATH: process.env.PATH }, timeout: 60_000 },
-    )
-    providers = JSON.parse(stdout.slice(stdout.lastIndexOf('\n') + 1))
-  } catch {
-    // 子进程的报错可能带本机路径与配置原文，不输出
-  }
+  const providers = readTemplateConfig(root, 'config.auth.oauth')
   if (!Array.isArray(providers) || !providers.every((item) => typeof item === 'string'))
     throw new ReleaseBlocked(`读不出 ${CONFIG} 的 auth.oauth：先安装依赖，再确认配置能通过类型检查`)
   return providers
@@ -45,7 +27,7 @@ process.stdout.write('\\n' + JSON.stringify(config.auth.oauth))`,
 
 /** 返回要打印的一行；缺凭据时抛 ReleaseBlocked。写在 wrangler 配置 vars 里的（如 client id）也算有。 */
 export async function oauthSecretsLine({ root, target, environment, api }) {
-  const providers = await enabledProviders(root)
+  const providers = enabledProviders(root)
   if (providers.length === 0) return '没有启用第三方登录，跳过密钥名称核对'
   const unknown = providers.filter((item) => !Object.hasOwn(OAUTH_SECRETS, item))
   if (unknown.length)

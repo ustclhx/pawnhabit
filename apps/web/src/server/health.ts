@@ -69,12 +69,7 @@ export async function healthResponse({
   plugins,
 }: HealthOptions): Promise<Response> {
   const headers = { 'cache-control': 'no-store' }
-  const identity = {
-    version,
-    ...(workerVersionId && { workerVersionId }),
-    ...(front !== undefined && { front }),
-    ...(pricingPages && { pricing: { pages: pricingPages } }),
-  }
+  const common = identity({ version, workerVersionId, front, pricingPages })
   const pluginBody = plugins && Object.keys(plugins).length > 0 ? { plugins: { ...plugins } } : {}
   if (dependencies) {
     const [databaseResult, cacheResult, queueResult, schedulerResult] = await Promise.allSettled([
@@ -111,7 +106,7 @@ export async function healthResponse({
     return Response.json(
       {
         status: ready ? 'ok' : 'error',
-        ...identity,
+        ...common,
         db,
         cache,
         queue,
@@ -127,7 +122,7 @@ export async function healthResponse({
     const { latencyMs, lastCronAt } = await withTimeout(probe(db), timeoutMs)
     const body: HealthBody = {
       status: 'ok',
-      ...identity,
+      ...common,
       db: { status: 'up', latencyMs },
       jobs: { lastCronAt },
       ...pluginBody,
@@ -137,7 +132,7 @@ export async function healthResponse({
     log.error('health.db_down', { reason: describe(error) })
     const body: HealthBody = {
       status: 'error',
-      ...identity,
+      ...common,
       db: { status: 'down' },
       ...pluginBody,
     }
@@ -151,6 +146,43 @@ export function demoHealthResponse(version: string): Response {
     { status: 'error', mode: 'demo', version, db: { status: 'disabled' } },
     { status: 503, headers: { 'cache-control': 'no-store' } },
   )
+}
+
+/** 不带账号的站没有数据库：主 Worker 能应答就算正常，如实写 disabled，发布工具据此与带账号的站区分 */
+export function accountlessHealthResponse({
+  version,
+  workerVersionId,
+  front,
+  pricingPages,
+}: Pick<HealthOptions, 'version' | 'workerVersionId' | 'front' | 'pricingPages'>): Response {
+  return Response.json(
+    {
+      status: 'ok',
+      ...identity({ version, workerVersionId, front, pricingPages }),
+      db: { status: 'disabled' },
+    },
+    { headers: { 'cache-control': 'no-store' } },
+  )
+}
+
+/** 各种健康响应共有的版本与定价页字段 */
+function identity({
+  version,
+  workerVersionId,
+  front,
+  pricingPages,
+}: {
+  version: string
+  workerVersionId: string | undefined
+  front: FrontVersion | null | undefined
+  pricingPages: readonly PricingAddress[] | undefined
+}) {
+  return {
+    version,
+    ...(workerVersionId && { workerVersionId }),
+    ...(front !== undefined && { front }),
+    ...(pricingPages && { pricing: { pages: pricingPages } }),
+  }
 }
 
 async function probe(db: Database) {

@@ -930,3 +930,54 @@ describe('sites 多站配置', () => {
     ).toThrow(/default.*保留键.*换一个站点 ID/)
   })
 })
+
+describe('不带账号的站（auth.enabled: false）', () => {
+  const off = {
+    app,
+    auth: { enabled: false },
+    billing: { enabled: false },
+    credits: { enabled: false, dailyEnabled: false },
+    ai: { text: { enabled: false }, image: false, video: false },
+    tenancy: { multiTenant: false },
+    features: { publicApi: false, waitlist: false, newsletter: false },
+    marketing: { enabled: true, aiEntry: { enabled: false } },
+    plugins: {},
+  } as const
+  type Input = Parameters<typeof defineTemplateConfig>[0]
+
+  it('默认带账号；依赖账号的功能都关掉时可以关闭', () => {
+    expect(defineTemplateConfig({ app }).auth.enabled).toBe(true)
+    expect(defineTemplateConfig(off).auth.enabled).toBe(false)
+  })
+
+  it.each<[string, Partial<Input>]>([
+    ['billing.enabled', { billing: { enabled: true } }],
+    ['credits.enabled', { credits: { enabled: true, dailyEnabled: false } }],
+    ['ai.text.enabled', { ai: { text: { enabled: true }, image: false, video: false } }],
+    ['ai.image', { ai: { text: { enabled: false }, image: true, video: false } }],
+    ['ai.video', { ai: { text: { enabled: false }, image: false, video: true } }],
+    ['tenancy.multiTenant', { tenancy: { multiTenant: true } }],
+    ['features.publicApi', { features: { ...off.features, publicApi: true } }],
+    ['features.waitlist', { features: { ...off.features, waitlist: true } }],
+    ['features.newsletter', { features: { ...off.features, newsletter: true } }],
+    ['marketing.enabled', { marketing: { enabled: false, aiEntry: { enabled: false } } }],
+    ['plugins.media', { plugins: { media: {} } }],
+  ])('%s 与它冲突时报错并点名', (name, change) => {
+    expect(() => defineTemplateConfig({ ...off, ...change } as Input)).toThrow(
+      new RegExp(`auth\\.enabled is false.*${name.replaceAll('.', '\\.')}`),
+    )
+  })
+
+  it('多项冲突一次列全；写成别的类型时报错', () => {
+    expect(() =>
+      defineTemplateConfig({
+        ...off,
+        billing: { enabled: true },
+        tenancy: { multiTenant: true },
+      } as Input),
+    ).toThrow(/billing\.enabled.*tenancy\.multiTenant/)
+    expect(() =>
+      defineTemplateConfig({ app, auth: { enabled: 'no' } } as unknown as Input),
+    ).toThrow(/auth\.enabled must be a boolean/)
+  })
+})

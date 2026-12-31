@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig, normalizePath, type Plugin } from 'vite'
 import appConfig from '../../vite.config.ts'
+import { accountsFixture } from '../accounts-fixture.ts'
 import { refuseRemote } from '../local-only.ts'
 import { siteverifyFixture } from '../siteverify-fixture.ts'
 
@@ -30,6 +31,11 @@ export default defineConfig(async (env) => {
   const config = typeof appConfig === 'function' ? await appConfig(env) : await appConfig
   return {
     ...config,
-    plugins: [enableCloudflareAnalytics, siteverifyFixture(), ...(config.plugins ?? [])],
+    plugins: [
+      accountsFixture(),
+      enableCloudflareAnalytics,
+      siteverifyFixture(),
+      ...(config.plugins ?? []),
+    ],
   }
 })

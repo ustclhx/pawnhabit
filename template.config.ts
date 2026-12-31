@@ -20,6 +20,9 @@ export default defineTemplateConfig({
     maxWorkspacesPerUser: 5,
   },
   auth: {
+    // 首发不带账号：登录、账号、工作区、后台及接口一律 404，正式部署只要前置、主程序、计数三个程序。
+    // 以后加账号：改为 true，补齐 apps/web/wrangler.jsonc 生产段的绑定（docs/02-project-structure.md §7）
+    enabled: false,
     emailPassword: true,
     requireEmailVerification: false, // 邮箱密码注册是否必须先验证邮箱才能登录；默认否，注册赠送积分要验证后才发
     emailOtp: true, // 邮箱验证码登录（emailOTP 插件）

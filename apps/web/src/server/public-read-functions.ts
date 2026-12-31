@@ -19,8 +19,23 @@ export const PUBLIC_READ_FUNCTIONS: Readonly<Record<string, readonly string[]>> 
   'src/features/share-cards/page.functions.ts': ['getSharePage'],
 }
 
+/** 要读业务库的公开读取：不带账号的站（`auth.enabled: false`）没有数据库，连同它们的页面一起关闭 */
+const DATABASE_READS: readonly string[] = ['src/features/share-cards/page.functions.ts']
+
+/** 不带账号的站放行的 server function；其余一律 404（accountless.ts） */
+export const ACCOUNTLESS_READ_FUNCTIONS: typeof PUBLIC_READ_FUNCTIONS = Object.fromEntries(
+  Object.entries(PUBLIC_READ_FUNCTIONS).filter(([file]) => !DATABASE_READS.includes(file)),
+)
+
 /** 构建时注入的公开读取函数 ID（scripts/public-read-function-ids.ts）；未注入时为空，没有函数被当成公开读取。 */
 declare const __PUBLIC_READ_FUNCTION_IDS__: readonly string[] | undefined
+
+/** 同上，只含不带账号的站放行的那些 */
+declare const __ACCOUNTLESS_READ_FUNCTION_IDS__: readonly string[] | undefined
+
+const ACCOUNTLESS_READ_FUNCTION_IDS: ReadonlySet<string> = new Set(
+  typeof __ACCOUNTLESS_READ_FUNCTION_IDS__ === 'undefined' ? [] : __ACCOUNTLESS_READ_FUNCTION_IDS__,
+)
 
 const PUBLIC_READ_FUNCTION_IDS: ReadonlySet<string> = new Set(
   typeof __PUBLIC_READ_FUNCTION_IDS__ === 'undefined' ? [] : __PUBLIC_READ_FUNCTION_IDS__,
@@ -31,9 +46,13 @@ function exportName(functionName: string) {
   return functionName.replace(/_createServerFn_handler(?:_\d+)?$/, '')
 }
 
-export function isDeclaredPublicRead(filename: string, functionName: string) {
+export function isDeclaredPublicRead(
+  filename: string,
+  functionName: string,
+  registry: typeof PUBLIC_READ_FUNCTIONS = PUBLIC_READ_FUNCTIONS,
+) {
   const file = filename.replace(/\\/g, '/').replace(/^\.\//, '').split('?')[0] ?? ''
-  return PUBLIC_READ_FUNCTIONS[file]?.includes(exportName(functionName)) ?? false
+  return registry[file]?.includes(exportName(functionName)) ?? false
 }
 
 /**
@@ -41,7 +60,20 @@ export function isDeclaredPublicRead(filename: string, functionName: string) {
  * base64url 编码的 {file, export}（file 形如 /src/...?tss-serverfn-split），解码后查登记表。
  */
 export function isPublicReadFunctionId(id: string) {
-  if (PUBLIC_READ_FUNCTION_IDS.has(id)) return true
+  return isListedFunctionId(id, PUBLIC_READ_FUNCTION_IDS, PUBLIC_READ_FUNCTIONS)
+}
+
+/** 请求地址里的函数 ID 是否在不带账号的站放行 */
+export function isAccountlessReadFunctionId(id: string) {
+  return isListedFunctionId(id, ACCOUNTLESS_READ_FUNCTION_IDS, ACCOUNTLESS_READ_FUNCTIONS)
+}
+
+function isListedFunctionId(
+  id: string,
+  ids: ReadonlySet<string>,
+  registry: typeof PUBLIC_READ_FUNCTIONS,
+) {
+  if (ids.has(id)) return true
   if (!import.meta.env.DEV) return false
   try {
     const decoded = JSON.parse(
@@ -52,7 +84,7 @@ export function isPublicReadFunctionId(id: string) {
     return (
       typeof decoded.file === 'string' &&
       typeof decoded.export === 'string' &&
-      isDeclaredPublicRead(decoded.file.replace(/^\//, ''), decoded.export)
+      isDeclaredPublicRead(decoded.file.replace(/^\//, ''), decoded.export, registry)
     )
   } catch {
     return false

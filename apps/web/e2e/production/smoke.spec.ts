@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import templateConfig from '../../../../template.config.ts'
 import { expectStaticFileCaching } from '../static-cache.ts'
 
 // 生产只读冒烟（production-deployment spec「生产冒烟只读」）：只发 GET，
@@ -28,11 +29,13 @@ test('存在的脚本缓存一年，不存在的脚本 404 且不缓存', async 
   await expectStaticFileCaching(request)
 })
 
-test('健康接口返回本次版本且数据库可用', async ({ request }) => {
+test('健康接口返回本次版本，数据库状态与本站是否带账号一致', async ({ request }) => {
   const response = await request.get('/api/health')
   expect(response.status()).toBe(200)
   const body = await response.json()
-  expect(body.db?.status).toBe('up')
+  // 合并前的本地冒烟在带账号的开发服务器上跑（accounts-fixture.ts），线上按本站的配置
+  const accounts = !process.env.PRODUCTION_URL || templateConfig.auth.enabled
+  expect(body.db?.status).toBe(accounts ? 'up' : 'disabled')
   // 发布流水线传入完整 SHA；本地对其他环境试跑时可不设
   if (process.env.APP_VERSION) expect(body.version).toBe(process.env.APP_VERSION)
 })

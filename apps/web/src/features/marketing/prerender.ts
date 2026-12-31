@@ -17,6 +17,8 @@ export const AUTH_PATHS: readonly string[] = ['/login', '/register', '/forgot-pa
 /** 决定预渲染范围的模板配置 */
 export interface PrerenderConfig {
   readonly marketing: { readonly enabled: boolean }
+  /** 不带账号的站（`auth.enabled: false`）没有登录类页面；省略时按带账号处理 */
+  readonly auth?: { readonly enabled: boolean }
   readonly i18n: {
     readonly enabled: boolean
     readonly locales: readonly string[]
@@ -63,9 +65,11 @@ function sitesDiffer({ i18n, seo }: Pick<PrerenderConfig, 'i18n' | 'seo'>): bool
 
 /** 清单写 `undefined` 时的默认：各站地址规则不同就不生成，项目明确写了清单的照清单 */
 function listedPages(
-  config: Pick<PrerenderConfig, 'i18n' | 'seo'>,
+  config: Pick<PrerenderConfig, 'auth' | 'i18n' | 'seo'>,
   pages: readonly string[] | undefined,
 ): readonly string[] | undefined {
+  // 静态页由前置直接返回，主 Worker 拦不到，所以从清单上就去掉
+  if (config.auth?.enabled === false) return []
   return pages ?? (sitesDiffer(config) ? [] : undefined)
 }
 

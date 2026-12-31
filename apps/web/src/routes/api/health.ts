@@ -1,6 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { pricingAddresses } from '../../features/marketing/pricing-addresses.ts'
-import { demoHealthResponse, healthResponse } from '../../server/health.ts'
+import {
+  accountlessHealthResponse,
+  demoHealthResponse,
+  healthResponse,
+} from '../../server/health.ts'
 import { LOCAL_DEMO } from '../../server/local-demo.ts'
 import { getWebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
@@ -11,12 +15,16 @@ export const Route = createFileRoute('/api/health')({
       GET: ({ request }) => {
         if (LOCAL_DEMO) return demoHealthResponse(__APP_VERSION__)
         const runtime = getWebRuntime()
-        return healthResponse({
-          database: () => runtime.db,
+        const identity = {
           version: __APP_VERSION__,
           pricingPages: pricingAddresses(new URL(request.url), templateConfig),
           ...(runtime.workerVersionId && { workerVersionId: runtime.workerVersionId }),
           ...(runtime.front !== undefined && { front: runtime.front }),
+        }
+        if (runtime.accountless) return accountlessHealthResponse(identity)
+        return healthResponse({
+          ...identity,
+          database: () => runtime.db,
           ...(runtime.health && { dependencies: runtime.health }),
           ...(runtime.pluginStatus && { plugins: runtime.pluginStatus }),
         })

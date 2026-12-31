@@ -6,7 +6,7 @@ const shown = (version) =>
   version === null || /^[0-9a-f]{40}$/.test(version) ? version : 'invalid'
 
 /**
- * 等健康接口返回 200、数据库可用且版本等于本次提交。`front` 为 true 时还要求前置 Worker 的版本（body.front.version）相同；
+ * 等健康接口返回 200、数据库状态符合预期（`database`，默认可用）且版本等于本次提交。`front` 为 true 时还要求前置 Worker 的版本（body.front.version）相同；
  * 前置总在主 Worker 之后更新的那一步才传它，旧结构与「只部署了主 Worker」时不传。
  */
 export async function waitHealthy(
@@ -18,6 +18,8 @@ export async function waitHealthy(
     // 单次请求时限默认等于轮询间隔；与间隔分开，便于测试用短间隔而不让冷启动的首个请求被提前中止（#212）
     requestTimeoutMs = intervalMs,
     front = false,
+    // 不带账号的站没有数据库，健康接口如实写 disabled；两种站各认各的，互不通融
+    database = 'up',
     fetch = globalThis.fetch,
     write = console.error,
   } = {},
@@ -42,7 +44,7 @@ export async function waitHealthy(
       const body = await response.json()
       version = typeof body?.version === 'string' ? body.version : null
       frontVersion = typeof body?.front?.version === 'string' ? body.front.version : null
-      mainReady = status === 200 && body?.db?.status === 'up' && version === expectedVersion
+      mainReady = status === 200 && body?.db?.status === database && version === expectedVersion
       healthy = mainReady && (!front || frontVersion === expectedVersion)
     } catch {
       mainReady = false

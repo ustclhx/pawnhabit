@@ -39,6 +39,7 @@ export const projectOwnedPaths = new Set([
   'apps/web/src/features/marketing/pricing-kind.project.ts',
   'apps/web/src/features/marketing/pricing-preview.project.ts',
   'apps/web/src/features/auth/auth-pages.project.ts',
+  'apps/web/src/server/accountless-routes.project.ts',
   'plugins/agents/src/agents.project.ts',
   'plugins/agents/src/tools.project.ts',
   'plugins/studio/src/studio.project.ts',

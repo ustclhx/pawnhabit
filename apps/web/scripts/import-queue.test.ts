@@ -111,12 +111,18 @@ let line = 0
 async function load(
   index: number,
   username: string,
-  { ip = `198.51.100.${++visitor}`, source = 'lichess', holdMs = 20_000 } = {},
+  {
+    ip = `198.51.100.${++visitor}`,
+    source = 'lichess',
+    holdMs = 20_000,
+    workMs = holdMs,
+  }: { ip?: string; source?: string; holdMs?: number; workMs?: number } = {},
 ) {
   const query = new URLSearchParams({
     platform: source,
     username,
     holdMs: String(holdMs),
+    workMs: String(workMs),
     line: String(line),
   })
   const response = await (mains[index] as Instance).fetch(`http://localhost/?${query}`, {
@@ -150,6 +156,7 @@ export default {
       const background = createCloudflareBackgroundTasks(ctx)
       const open = createCloudflareTurnQueues(env.IMPORT_QUEUE, background)
       const holdMs = Number(query.get('holdMs'))
+      const workMs = Number(query.get('workMs'))
       const deps = importDeps({
         background,
         importQueues: { available: true, value: open },
@@ -168,7 +175,7 @@ export default {
               return turn
             },
           }
-        }, background, { waitMs: 30_000, workMs: holdMs, holdMs }),
+        }, background, { waitMs: 30_000, workMs, holdMs }),
         fetch: (url, init) => fetch(env.PLATFORM + new URL(url).pathname, init),
       }))
     } catch (error) {
@@ -321,11 +328,15 @@ it('对方一直不回答：到总时限就中止并按超时结束，马上放�
   platform.answer = (name, response) => {
     if (name !== 'stuck') response.end(games(name))
   }
-  const stuck = load(0, 'stuck', { holdMs: 1_000 })
+  // 占用远比中止晚到期：下一位只能是等到让位才轮到，不会和还没断干净的连接撞在一起
+  const holdMs = 20_000
+  const started = Date.now()
+  const stuck = load(0, 'stuck', { workMs: 1_000, holdMs })
   await expect.poll(() => platform.names).toEqual(['stuck'])
   const next = load(1, 'next')
   expect(await stuck).toMatchObject({ status: 504, error: { code: 'SOURCE_TIMEOUT' } })
   expect(await next).toMatchObject({ status: 200 })
+  expect(Date.now() - started).toBeLessThan(holdMs / 2)
   expect(platform.most).toBe(1)
 }, 30_000)
 

@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isMain } from '../lib/is-main.mjs'
 import { parseJsonc } from '../production/check-wrangler-envs.mjs'
+import { accountsEnabled } from './accounts.mjs'
 import {
   CloudflareApiError,
   createCloudflareApi,
@@ -162,11 +163,14 @@ export async function run({
   // 先删除上一次生成的部署配置：本次失败时不留下可能过期的文件
   for (const app of APPS) rmSync(join(base, 'apps', app, DEPLOY_CONFIG), { force: true })
 
+  let apps
   let configs
   let collected
   try {
+    // 不带账号的站没有 jobs
+    apps = accountsEnabled(base) ? APPS : ['web']
     configs = Object.fromEntries(
-      APPS.map((app) => [
+      apps.map((app) => [
         app,
         parseJsonc(readFileSync(join(base, 'apps', app, 'wrangler.jsonc'), 'utf8')),
       ]),
@@ -343,7 +347,7 @@ export async function run({
   for (const key of missingProjectVars(configs, environment))
     warnings.push(`${key} 为空，需要项目填写`)
   if (!env.CLOUDFLARE_ACCOUNT_ID)
-    for (const app of APPS) {
+    for (const app of apps) {
       const vars = configs[app].env[environment].vars ?? {}
       for (const key of ACCOUNT_VARS)
         if (vars[key] === '')
@@ -373,13 +377,13 @@ export async function run({
     return 1
   }
 
-  for (const app of APPS) {
+  for (const app of apps) {
     const deploy = applyResolution(configs[app], app, environment, resources, {
       accountId: env.CLOUDFLARE_ACCOUNT_ID,
     })
     writeFileSync(join(base, 'apps', app, DEPLOY_CONFIG), `${JSON.stringify(deploy, null, 2)}\n`)
   }
-  log(`\n已写出 ${APPS.map((app) => `apps/${app}/${DEPLOY_CONFIG}`).join('、')}。ID 清单：`)
+  log(`\n已写出 ${apps.map((app) => `apps/${app}/${DEPLOY_CONFIG}`).join('、')}。ID 清单：`)
   for (const line of idList(environment, resources)) log(line)
   return 0
 }

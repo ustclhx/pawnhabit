@@ -184,3 +184,17 @@ describe('多站点、各站默认语言不同（add-front-worker 整体审查�
     expect(isPrerenderedPath('/east/login', locales, withSites(west, east), own)).toBe(true)
   })
 })
+
+it('不带账号的站不生成登录类静态页，写了清单也一样；公开页照旧', () => {
+  const accountless = { ...config, auth: { enabled: false } }
+  for (const authPages of [undefined, ['/login']]) {
+    const listed = { ...rules, authPages }
+    expect(prerenderedAuthPages(locales, 'en', accountless, listed)).toEqual([])
+    expect(prerenderEntryPages(locales, 'en', accountless, listed)).toEqual([
+      { path: '/' },
+      { path: '/zh' },
+    ])
+    expect(isPrerenderedPath('/login', locales, accountless, listed)).toBe(false)
+    expect(isPrerenderedPath('/blog', locales, accountless, listed)).toBe(true)
+  }
+})

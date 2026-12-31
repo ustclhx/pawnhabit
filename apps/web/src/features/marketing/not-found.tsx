@@ -9,7 +9,9 @@ import { MarketingShell } from './marketing-shell.tsx'
 
 /** 404 与兜底错误页共用的布局：套营销页头页脚，给出回到站内的路径；关闭营销站或在应用区时回到应用区。 */
 function StatusPage({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
-  const inApp = useRouterState({ select: (state) => isAppAreaPath(state.location.pathname) })
+  const appArea = useRouterState({ select: (state) => isAppAreaPath(state.location.pathname) })
+  // 不带账号的站没有应用区，一律回首页；服务端渲染时地址已被改写，按地址判断会与浏览器不一致
+  const inApp = templateConfig.auth.enabled && appArea
   const marketing = templateConfig.marketing.enabled && !inApp
   const content = (
     <div className="mx-auto grid max-w-xl gap-4 px-4 py-24 text-center">

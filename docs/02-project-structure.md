@@ -210,7 +210,7 @@ Nightly 的端到端测试和自托管都直接启动 Vite，不会运行那些�
 |---|---|---|
 | `hydration` | `'eager'`（默认）/ `'after-paint'` | `after-paint` 去掉 modulepreload，水合入口在首次内容绘制后才下载；首帧更早，可交互稍晚 |
 | `criticalCss` | `'full'`（默认）/ `'used'` | `used` 每页只内联本页 DOM 用到的规则（另保留全部 `@font-face`、`.dark`、`:has()`、`::before`/`::after` 以外的伪元素规则，以及条件与本页 `<html>` 属性相符的 `:root[...]`/`:lang()` 规则），完整样式表首帧后加载；项目可在 `apps/web/scripts/critical-css.project.mjs` 追加保留规则 |
-| `homeScriptGzipBudget` | `null`（默认）/ 字节数 | 首页自动下载的脚本 gzip 合计上限，超出时 `pnpm build` 失败。水合闭包、水合闭包加上空闲后加载的全站横幅（`site-banners-loader.tsx`）各算一次，两个数都打印、都不得超出；新增空闲后自动加载的模块要登记到 `check-home-bundle.mjs` 的 `IDLE_SOURCES`。设了数字时同时把首页闭包中的 zod schema 从警告升为失败 |
+| `homeScriptGzipBudget` | `null`（默认）/ 字节数 | 首页自动下载的脚本 gzip 合计上限，超出时 `pnpm build` 失败。水合闭包、水合闭包加上空闲后加载的全站横幅（`site-banners-loader.tsx`）各算一次，两个数都打印、都不得超出；新增空闲后自动加载的模块要登记到 `check-home-bundle.mjs` 的 `IDLE_SOURCES`。不带账号的站没有横幅，只算水合闭包。设了数字时同时把首页闭包中的 zod schema 从警告升为失败 |
 
 构建后处理（`apps/web/scripts/inline-critical-css.mjs` + `marketing-html.mjs`）逐页比对改写前后 head 中的 title、meta、
 canonical、alternate、图标与 JSON-LD，不一致即构建失败。开启 `used` 后用
@@ -381,3 +381,34 @@ docker compose -f infra/local/docker-compose.yml exec -T postgres psql -v ON_ERR
 WebAssembly 在 `script-src` 加 `'wasm-unsafe-eval'`，不要用范围更大的 `'unsafe-eval'`；用 `blob:` 地址创建 Worker 时加一条 `worker-src 'self' blob:`，同源脚本文件的 Worker 不用改。
 只加用到的那一项，并同步 `security-headers.test.ts`。依据：[script-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src)、
 [worker-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/worker-src)（2026-12-30 核对）。
+
+## 7. 不带账号和数据库的站
+
+`template.config.ts` 的 `auth.enabled` 决定站点带不带账号，默认 `true`。设为 `false` 时：
+
+- 正式部署只有前置、主 Worker 和计数 Worker，不需要 Postgres、Hyperdrive、KV、R2、队列、jobs 和登录密钥。
+- 只开放 `apps/web/src/server/accountless-routes.project.ts` 的 `PUBLIC_ROUTES`；登录、账号、工作区、后台及它们的接口一律 404。新增路由要在这个文件里归类，漏了时单元测试会指出是哪条。
+- `/api/health` 返回 200 和 `db.status: "disabled"`。
+- 根布局不挂公告与代登录横幅，浏览器正式构建里也没有它们的脚本（`apps/web/scripts/client-accounts.ts`）。
+- 计费、积分、AI、插件等依赖账号或数据库的功能要一起关掉，没关时类型检查和构建会报错并列出全部冲突项。
+- 账号代码与测试都保留：本地端到端测试在开发服务器里打开账号（`apps/web/e2e/accounts-fixture.ts`），合并前还会用打开账号的正式构建跑一遍（[CI](ci.md#3-任务拆分与缓存)）。
+
+它与[本地演示](#6-不接数据库的本地演示)不同：演示不能上线，这是正式构建。缺绑定不会自动变成不带账号；带账号的站少了数据库等绑定照旧拒绝启动。
+不支持自托管：自托管的镜像和发布流程需要数据库与登录，不要用它们发布不带账号的站。
+
+**发布与退回**（Cloudflare）：在干净的工作区里，把 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID` 放进环境变量，`gh` 已登录，然后运行：
+
+```sh
+node scripts/deploy/manual-production.project.mjs                   # 发布当前提交
+node scripts/deploy/manual-production.project.mjs --commit <提交>    # 发布或退回到指定提交
+```
+
+两种写法都按完整提交号新建临时检出，在里面安装、构建和部署，结束后删除；开始之后再改工作区，不影响这次发布的内容。同一台机器上，同一仓库的各个工作树同时只能有一次发布，第二次会立即停下并说明是哪个进程在发。只从这一台机器发：不同机器之间没有互斥。
+
+脚本只发布已在 `origin/main` 上、且 main 的 CI 已成功的提交，没有绕过参数；目标提交或线上的站带账号时拒绝运行；构建后主 Worker 没有绑定 `IMPORT_QUEUE`、或计数 Worker 的迁移里没有 `ImportQueue`，也会在部署前停下。任一步失败就停下，并写明线上可能处在什么状态。`deploy-production.yml` 要连生产数据库，只用于带账号的站。
+
+**以后加账号**，网址都不变：
+
+1. `auth.enabled` 改为 `true`，按需打开登录方式。
+2. `apps/web/wrangler.jsonc` 的生产段补回 R2、KV、Hyperdrive、队列绑定与 `R2_*` 变量，`placement` 填数据库所在地区。少补一项 `pnpm check` 会报错。
+3. 按 [07 基础设施 §0](07-infrastructure.md#0-部署准备) 准备数据库、队列和密钥，之后都从 `deploy-production.yml` 发布。

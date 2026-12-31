@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { accountsEnabled } from '../deploy/accounts.mjs'
 import { isPlaceholderId } from '../deploy/resources-lib.mjs'
 import { isMain } from '../lib/is-main.mjs'
 
@@ -145,6 +146,9 @@ export function bindingNames(env = {}) {
   return names.sort()
 }
 
+/** 不带账号的站（template.config.ts 的 `auth.enabled: false`）生产用不到的绑定种类，留着就说明开关和配置对不上 */
+const ACCOUNT_BINDINGS = /^(?:ai|r2|kv|hyperdrive|workflow|queue-producer|queue-consumer):/
+
 /** 收集 env 中所有字符串值，用于查找 staging 资源泄漏 */
 function strings(value, out = []) {
   if (typeof value === 'string') out.push(value)
@@ -154,7 +158,8 @@ function strings(value, out = []) {
   return out
 }
 
-export function checkEnvs(app, config) {
+/** `accounts` 为 false 时按不带账号的站核对 web：生产不能有数据库、KV、R2、队列等绑定，其余仍与顶层一致 */
+export function checkEnvs(app, config, { accounts = true } = {}) {
   const problems = []
   const staging = config.env?.staging
   const production = config.env?.production
@@ -163,9 +168,14 @@ export function checkEnvs(app, config) {
   const against = staging ? '' : ' (compared with top-level; this project has no staging)'
   const a = bindingNames(staging ?? config)
   const b = bindingNames(production)
-  for (const name of a.filter((item) => !b.includes(item)))
+  const unused = (name) => !accounts && app === 'web' && ACCOUNT_BINDINGS.test(name)
+  for (const name of b.filter(unused))
+    problems.push(
+      `${app}: production has binding ${name}, but auth.enabled is false in template.config.ts: remove the binding, or set auth.enabled to true`,
+    )
+  for (const name of a.filter((item) => !b.includes(item) && !unused(item)))
     problems.push(`${app}: production is missing binding ${name}${against}`)
-  for (const name of b.filter((item) => !a.includes(item)))
+  for (const name of b.filter((item) => !a.includes(item) && !unused(item)))
     problems.push(`${app}: production has extra binding ${name}${against}`)
   // 生产自身的规则始终执行；两环境对比只在仓库带预发时执行（drop-derived-staging D4）
   problems.push(...checkProduction(app, production))
@@ -301,9 +311,11 @@ export function wranglerEnvProblems(root = repoRoot) {
     }
   }
   if (problems.length) return problems
+  const accounts = accountsEnabled(root)
   return [
-    ...['web', 'jobs'].flatMap((app) => checkEnvs(app, configs[app])),
-    ...checkSiteVars(configs.web, configs.jobs),
+    ...['web', 'jobs'].flatMap((app) => checkEnvs(app, configs[app], { accounts })),
+    // 不带账号的站不部署 jobs
+    ...(accounts ? checkSiteVars(configs.web, configs.jobs) : []),
   ]
 }
 

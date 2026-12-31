@@ -10,7 +10,7 @@ vi.mock('../template-config.ts', async (original) => {
       ...templateConfig,
       ai: { ...templateConfig.ai, image: false, video: false },
       plugins: {},
-      auth: { ...templateConfig.auth, oauth: [], turnstile: false },
+      auth: { ...templateConfig.auth, enabled: true, oauth: [], turnstile: false },
       features: { ...templateConfig.features, publicApi: false },
     },
   }

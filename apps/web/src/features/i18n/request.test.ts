@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { publicReadFunctionId } from '../../../scripts/public-read-function-ids.ts'
 import { baseLocale, getLocale, isLocale } from '../../paraglide/runtime.js'
 import { PUBLIC_READ_HEADER } from '../../server/public-read.ts'
@@ -21,10 +21,48 @@ vi.mock('@pawnhabit/auth', async (original) => ({
 }))
 vi.mock('@pawnhabit/shared/log', () => ({ log: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 
+const site = vi.hoisted(() => ({ accounts: true }))
+vi.mock('../../server/template-config.ts', async (original) => {
+  const { templateConfig } = await original<typeof import('../../server/template-config.ts')>()
+  const auth = {
+    ...templateConfig.auth,
+    get enabled() {
+      return site.accounts
+    },
+  }
+  return { templateConfig: { ...templateConfig, auth } }
+})
+afterEach(() => {
+  site.accounts = true
+})
+
 const runtime = { db: {}, auth: {} } as Pick<WebRuntime, 'db' | 'auth'>
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 5))
 const origin = 'https://pawnhabit.com'
+
+it('不带账号的站不读会话：没有数据库也没有登录', async () => {
+  const { requireFreshSession } = await import('@pawnhabit/auth')
+  vi.mocked(requireFreshSession).mockClear()
+  site.accounts = false
+  const missing = {
+    get db(): never {
+      throw new Error('没有数据库')
+    },
+    get auth(): never {
+      throw new Error('没有登录')
+    },
+  } as unknown as typeof runtime
+  for (const path of ['/account', '/app', '/_serverFn/test']) {
+    const response = await localizeRequest(
+      new Request(`${origin}${path}`, { headers: { cookie: 'session=x' } }),
+      missing,
+      async () => new Response(getLocale()),
+    )
+    expect(await response.text(), path).toBe(baseLocale)
+  }
+  expect(requireFreshSession).not.toHaveBeenCalled()
+})
 
 describe('请求级语言与只读会话隔离', () => {
   it('并发账号请求各自保留会话与语言，同一请求只读取一次会话', async () => {

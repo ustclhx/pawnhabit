@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import appConfig from '../../vite.config.ts'
+import { accountsFixture } from '../accounts-fixture.ts'
 import { refuseRemote } from '../local-only.ts'
 import { siteverifyFixture } from '../siteverify-fixture.ts'
 
@@ -21,5 +22,8 @@ const harness: Plugin = {
 export default defineConfig(async (env) => {
   refuseRemote('Subject chat e2e')
   const config = typeof appConfig === 'function' ? await appConfig(env) : await appConfig
-  return { ...config, plugins: [harness, siteverifyFixture(), ...(config.plugins ?? [])] }
+  return {
+    ...config,
+    plugins: [accountsFixture(), harness, siteverifyFixture(), ...(config.plugins ?? [])],
+  }
 })

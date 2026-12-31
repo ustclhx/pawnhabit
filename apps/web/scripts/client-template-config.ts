@@ -49,12 +49,12 @@ function withoutUndefined(value: unknown): unknown {
 }
 
 /**
- * 构建时把预渲染开关和 `marketing.performance` 写到 dist/.build/marketing-performance.json，
+ * 构建时把预渲染开关、带不带账号和 `marketing.performance` 写到 dist/.build/marketing-performance.json，
  * 供营销页构建后处理读取（不在 dist/client，不会被公开）。
  */
 export function marketingPerformanceOptions(
   file: string,
-  options: MarketingPerformance & { prerender: boolean },
+  options: MarketingPerformance & { prerender: boolean; accounts?: boolean },
 ): Plugin {
   return {
     name: 'saas:marketing-performance-options',

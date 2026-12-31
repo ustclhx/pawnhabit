@@ -6,6 +6,7 @@ import { connect } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createTestHarness } from 'wrangler'
+import templateConfig from '../../../../template.config.ts'
 import {
   freePort,
   HYPERDRIVE,
@@ -21,6 +22,10 @@ import { startModel } from './model.ts'
 import { secrets, startDatabase } from './services.mjs'
 
 const web = fileURLToPath(new URL('../../', import.meta.url))
+if (!templateConfig.auth.enabled)
+  throw new Error(
+    'test:front 测带账号的构建：用 node scripts/ci/with-accounts.mjs 构建并运行；不带账号的构建用 test:accountless',
+  )
 const started = performance.now()
 const step = (name) =>
   console.log(`[test:front] ${((performance.now() - started) / 1000).toFixed(1)}s ${name}`)

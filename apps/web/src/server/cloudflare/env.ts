@@ -47,6 +47,9 @@ const authUiEnvSchema = z.object({
   TURNSTILE_SITE_KEY: templateConfig.auth.turnstile ? z.string().min(1) : z.string().optional(),
 })
 
+/** 不带账号的站（`auth.enabled: false`）只用到的部分：没有数据库、缓存、队列与登录，其余绑定缺了不算错 */
+const accountlessEnvSchema = webEnvSchema.pick({ RATE_LIMITER: true }).extend({ APP_URL: z.url() })
+
 /** 绑定（webEnvSchema）与认证所需的变量（按模板配置，@pawnhabit/auth 的 parseAuthEnv）一起校验，合并报告 */
 function validate(env: unknown): EnvValidationError | null {
   // 演示不读其余变量与绑定
@@ -57,9 +60,13 @@ function validate(env: unknown): EnvValidationError | null {
   const invalid = new Set<string>()
   for (const check of [
     () => validateAiFaultInjectionEnv((env ?? {}) as AiFaultInjectionEnv),
-    () => loadEnv(env, webEnvSchema),
-    () => loadEnv(env, authUiEnvSchema),
-    () => parseAuthEnv((env ?? {}) as Parameters<typeof parseAuthEnv>[0], templateConfig),
+    ...(templateConfig.auth.enabled
+      ? [
+          () => loadEnv(env, webEnvSchema),
+          () => loadEnv(env, authUiEnvSchema),
+          () => parseAuthEnv((env ?? {}) as Parameters<typeof parseAuthEnv>[0], templateConfig),
+        ]
+      : [() => loadEnv(env, accountlessEnvSchema)]),
   ]) {
     try {
       check()

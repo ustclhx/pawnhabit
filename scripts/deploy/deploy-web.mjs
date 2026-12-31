@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs, stripVTControlCharacters } from 'node:util'
 import { demoFiles } from '../../apps/web/scripts/check-demo-artifact.mjs'
 import { isMain } from '../lib/is-main.mjs'
+import { accountsEnabled } from './accounts.mjs'
 import { createCloudflareApi } from './cloudflare-api.mjs'
 import { mainBindingProblem } from './front-binding.mjs'
 import { limiterBindingProblem } from './limiter-binding.mjs'
@@ -199,7 +200,7 @@ function jobsProblems(root, environment, checkAccount) {
 }
 
 /** 构建产物必须来自同一环境、同一结构；主 Worker 产物不能带任何公开入口，路由与配置逐条相同。 */
-function checkArtifacts(root, target, environment, accountId) {
+function checkArtifacts(root, target, environment, accountId, accounts) {
   const read = (path) => readJson(join(root, 'apps', 'web', path), `apps/web/${path}，先构建 web`)
   // 逐项比较：拼成一个字符串时，一条含逗号的路由会与两条路由相等
   const same = (a, b) => isDeepStrictEqual([...a].sort(), [...b].sort())
@@ -218,7 +219,8 @@ function checkArtifacts(root, target, environment, accountId) {
     if (config.account_id && config.account_id !== accountId)
       problems.push(`${label}写的 account_id 不是本次发布使用的账号`)
   }
-  problems.push(...jobsProblems(root, environment, checkAccount))
+  // 不带账号的站没有 jobs
+  if (accounts) problems.push(...jobsProblems(root, environment, checkAccount))
   checkAccount(main, target.structure === 'legacy' ? 'web 构建产物' : '主 Worker 构建产物')
   if (target.limiter) {
     const limiter = read('dist/limiter/wrangler.json')
@@ -416,6 +418,7 @@ export async function run({
         loadTarget({ root, environment, url, toolsRoot }),
         environment,
         env.CLOUDFLARE_ACCOUNT_ID,
+        accountsEnabled(root),
       )
     } catch (cause) {
       fail(cause)
@@ -431,7 +434,9 @@ export async function run({
   let plan
   /** 下一次部署前应看到的归属；与实际不同就停 */
   let expected
+  let accounts
   try {
+    accounts = accountsEnabled(root)
     api = createCloudflareApi({
       token: env.CLOUDFLARE_API_TOKEN,
       accountId: env.CLOUDFLARE_ACCOUNT_ID,
@@ -469,7 +474,7 @@ export async function run({
         appendFileSync(env.GITHUB_OUTPUT, `first_release=${plan === 'first'}\n`)
       return 0
     }
-    checkArtifacts(root, target, environment, env.CLOUDFLARE_ACCOUNT_ID)
+    checkArtifacts(root, target, environment, env.CLOUDFLARE_ACCOUNT_ID, accounts)
     const outputDir = resolve(options.outputDir)
     if (!existsSync(outputDir)) throw new ReleaseBlocked('--output-dir 指向的目录不存在')
     for (const label of Object.keys(WORKERS)) {
@@ -530,6 +535,7 @@ export async function run({
   const healthy = async (front) =>
     (await waitHealthy(`${url}/api/health`, sha, {
       front,
+      database: accounts ? 'up' : 'disabled',
       fetch,
       write: error,
       ...wait.health,
