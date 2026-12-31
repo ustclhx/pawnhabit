@@ -13,6 +13,7 @@ import {
   startLocalSite,
   startWorker,
 } from '../../scripts/local-site.ts'
+import { SITE_INDEXABLE } from '../../src/features/seo/indexing.project.ts'
 import { CLOSED_ROUTES } from '../../src/server/accountless-routes.project.ts'
 
 if (templateConfig.auth.enabled) {
@@ -71,6 +72,10 @@ const site = await startLocalSite({
 const problems = []
 const request = async (path, init = {}) => {
   const response = await fetch(site.url + path, { redirect: 'manual', ...init })
+  // 整站不收录时，页面、跳转、404、接口与文本文件都带同一个标记，各一个
+  const robots = response.headers.get('x-robots-tag')
+  if (!SITE_INDEXABLE && robots !== 'noindex, nofollow')
+    problems.push(`${path} 的 X-Robots-Tag 是 ${robots}，整站不收录时应为 noindex, nofollow`)
   return { status: response.status, headers: response.headers, body: await response.text() }
 }
 const expectStatus = async (path, expected, init) => {
@@ -95,6 +100,7 @@ const open = new Set([
   '/blunder-puzzles',
   '/pricing',
   '/licenses',
+  '/changelog',
   ...listed,
 ])
 for (const path of open) {
@@ -102,7 +108,39 @@ for (const path of open) {
   if (/href="\/(?:login|register|app|account|admin)\b/.test(body))
     problems.push(`${path} 里有指向登录或应用区的链接`)
 }
-for (const path of ['/robots.txt', '/llms.txt', '/indexnow.txt']) await expectStatus(path, 200)
+for (const path of ['/robots.txt', '/llms.txt', '/llms-full.txt', '/indexnow.txt'])
+  await expectStatus(path, 200)
+// 全文索引：站点地图里的每一页各一节，带自己的地址和正文
+const full = await expectStatus('/llms-full.txt', 200)
+assert.equal(full.headers.get('content-type'), 'text/plain; charset=utf-8')
+const chapters = new Map(
+  full.body
+    .split(/^## (?=.*\n\nURL: )/m)
+    .slice(1)
+    .map((chapter) => {
+      const [, url = '', , ...body] = chapter.trim().split('\n\n')
+      return [new URL(url.replace('URL: ', '')).pathname, body.join('')]
+    }),
+)
+assert.deepEqual([...chapters.keys()].sort(), [...listed].sort())
+for (const [path, body] of chapters)
+  assert.ok(body.length > 50, `/llms-full.txt 里 ${path} 没有正文`)
+assert.doesNotMatch(full.body, /\{\{|\bpending\b/)
+// 短地址直接到法律页；没有的语言前缀照旧 404
+for (const name of ['privacy', 'terms', 'refund']) {
+  const { headers } = await expectStatus(`/${name}`, 301)
+  assert.equal(new URL(headers.get('location'), site.url).pathname, `/legal/${name}`)
+  await expectStatus(`/zh/${name}`, 404)
+  assert.ok(!listed.includes(`/${name}`), `站点地图不该有 /${name}`)
+}
+// 静态目录由平台直接返回，标记写在 public/_headers，只出现一次
+const asset = /\/assets\/[\w.-]+\.js/.exec((await request('/', HTML)).body)?.[0]
+for (const path of [asset, '/og/en/changelog.png', '/licenses/third-party-notices.txt'])
+  assert.match(
+    (await fetch(site.url + path)).headers.get('x-robots-tag') ?? '',
+    /^noindex(?:, nofollow)?$/,
+    path,
+  )
 assert.equal((await expectStatus(`/${KEY}.txt`, 200)).body.trim(), KEY, 'IndexNow 密钥文件')
 
 const health = await expectStatus('/api/health', 200)

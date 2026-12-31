@@ -19,6 +19,7 @@ export const PROJECT_GEO_FACTS = {
     'Free Chess Analyzer',
     'plain-English mistake cards for players rated 800–1600',
     'Stockfish 19 runs inside your browser',
+    '$0',
     '$6.99',
     '$49',
     'Not affiliated with or endorsed by Chess.com, Lichess, FIDE, or Stockfish',
@@ -28,6 +29,7 @@ export const PROJECT_GEO_FACTS = {
   '/blunder-puzzles': ['Practice Puzzles'],
   '/pricing': [
     'Free',
+    '$0',
     'Monthly',
     '$6.99',
     'Annual',
@@ -36,6 +38,7 @@ export const PROJECT_GEO_FACTS = {
     'There is no daily limit today.',
   ],
   '/licenses': ['Stockfish 19', 'GNU General Public License', 'public domain'],
+  '/changelog': ['First release', 'Game analysis', '30-game report', 'Import by username'],
   '/legal/privacy': ['PawnHabit', 'support@pawnhabit.com', 'not uploaded'],
   '/legal/terms': ['PawnHabit', 'support@pawnhabit.com', 'free'],
   '/legal/refund': ['PawnHabit', 'support@pawnhabit.com', 'does not sell anything'],

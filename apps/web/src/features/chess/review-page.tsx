@@ -1,6 +1,7 @@
 import { Link, useSearch } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { StaticBoard } from './board/static-board.tsx'
+import { REVIEW_INTRO } from './copy.ts'
 import { ChessPageFrame } from './page-frame.tsx'
 import { ROOK_SAMPLE } from './samples.ts'
 
@@ -15,11 +16,7 @@ export function ReviewPage() {
     <StaticBoard fen={ROOK_SAMPLE.fen} label={ROOK_SAMPLE.label} className="max-w-xl" />
   )
   return (
-    <ChessPageFrame
-      page="review"
-      opening={Boolean(sample ?? game)}
-      intro="Paste a PGN or enter a Chess.com or Lichess username to run Stockfish 19 in your browser. See win chances move by move and plain-English cards for up to 8 key mistakes, made for players rated 800–1600. It is free, needs no signup, and does not upload your game for analysis."
-    >
+    <ChessPageFrame page="review" opening={Boolean(sample ?? game)} intro={REVIEW_INTRO}>
       {ready ? (
         <Suspense fallback={placeholder}>
           <ReviewWorkspace />

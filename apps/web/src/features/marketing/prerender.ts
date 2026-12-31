@@ -2,14 +2,20 @@ import { PROJECT_AUTH_PAGES } from '../auth/auth-pages.project.ts'
 import { type LocaleSite, localePath, prefixLocale, siteRouting } from '../i18n/locale-url.ts'
 
 /**
- * 预渲染范围（openspec add-marketing-i18n-seo design.md 决策 2）：首页、博客、法律页与文档页在构建期
+ * 预渲染范围（openspec add-marketing-i18n-seo design.md 决策 2）：首页、博客、法律页、更新日志与文档页在构建期
  * 生成静态 HTML，访客请求不经过数据库（specs/marketing-site「营销页预渲染」）。
  * 定价页不预渲染：服务端读目录，价格与报价随 HTML 返回，不执行脚本的爬虫也看得到（docs/runbooks/launch-gate.md §1）。
  * 登录、注册、忘记密码页另有清单（下面的 authPages），只在 Cloudflare 构建里生成。
  *
  * vite.config.ts 据此配置 TanStack Start 的 prerender.filter，因此这里不引用任何运行时模块。
  */
-export const PRERENDERED_PREFIXES: readonly string[] = ['/blog', '/legal', '/docs', '/guides']
+export const PRERENDERED_PREFIXES: readonly string[] = [
+  '/blog',
+  '/legal',
+  '/docs',
+  '/guides',
+  '/changelog',
+]
 
 /** 可以预渲染的登录类页面。重置密码、验证邮箱、接受邀请等地址里带令牌的页面不在此列，始终动态 */
 export const AUTH_PATHS: readonly string[] = ['/login', '/register', '/forgot-password']

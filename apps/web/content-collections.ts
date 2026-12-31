@@ -13,6 +13,7 @@ import * as ReactDOM from 'react-dom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { z } from 'zod'
 import templateConfig from '../../template.config.ts'
+import { inOrder, lastUpdated, PENDING_DATE } from './src/features/changelog/changelog.ts'
 import { remarkGfmTable } from './src/features/marketing/remark-gfm-table.ts'
 import { contentParents, sitePathPattern } from './src/features/seo/content-parents.ts'
 
@@ -151,7 +152,43 @@ const legalPages = defineCollection({
       slug,
       title: fillPlaceholders(data.title, locale),
       description: fillPlaceholders(data.description, locale),
+      /** 填好占位符的原文，给 /llms-full.txt 用 */
+      markdown: fillPlaceholders(content, locale),
       html: await renderMdx(context, { ...document, content: fillPlaceholders(content, locale) }),
+    }
+  },
+})
+
+/** 更新日志：每种语言一份 index.mdx，内容都写在开头的字段里，新的在前 */
+const changelogs = defineCollection({
+  name: 'changelogs',
+  directory: 'content/changelog',
+  include: '*/index.mdx',
+  schema: z.object({
+    title: z.string(),
+    description: z.string(),
+    updates: z
+      .array(
+        z.object({
+          date: z.union([z.literal(PENDING_DATE), z.iso.date()]),
+          title: z.string().min(1),
+          changes: z.array(z.string().min(1)).min(1),
+        }),
+      )
+      .min(1)
+      .refine(inOrder, { message: '更新按日期倒序，新的在前' }),
+    content: z.string(),
+  }),
+  transform: ({ content: _content, ...data }) => {
+    const { locale } = localeAndSlug(data._meta)
+    // 生成的数据要能写成 JSON，没有日期时不留空字段
+    const updatedAt = lastUpdated(data.updates)
+    return {
+      ...data,
+      locale,
+      slug: 'changelog',
+      description: fillPlaceholders(data.description, locale),
+      ...(updatedAt && { updatedAt }),
     }
   },
 })
@@ -223,4 +260,4 @@ const guides = defineCollection({
   },
 })
 
-export default defineConfig({ content: [posts, legalPages, docs, guides] })
+export default defineConfig({ content: [posts, legalPages, changelogs, docs, guides] })

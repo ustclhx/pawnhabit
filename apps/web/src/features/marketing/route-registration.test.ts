@@ -15,9 +15,11 @@ const publicPaths = [
   '/sitemap.xml',
   '/robots.txt',
   '/llms.txt',
+  '/llms-full.txt',
   '/indexnow.txt',
   '/guides/',
   '/guides/$slug',
+  '/changelog',
 ]
 
 vi.mock('../../server/template-config.ts', async (original) => {
@@ -52,9 +54,11 @@ function mockRouteTree() {
       '/sitemap.xml',
       '/robots.txt',
       '/llms.txt',
+      '/llms-full.txt',
       '/indexnow.txt',
       '/guides/',
       '/guides/$slug',
+      '/changelog',
     ]
     return {
       routeTree: root.addChildren(

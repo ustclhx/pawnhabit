@@ -33,6 +33,7 @@ const PATHS = [
   '/blunder-puzzles',
   '/pricing',
   '/licenses',
+  '/changelog',
   '/legal/privacy',
   '/legal/terms',
   '/legal/refund',

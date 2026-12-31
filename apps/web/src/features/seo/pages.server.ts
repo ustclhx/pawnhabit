@@ -1,4 +1,4 @@
-import { allDocs, allGuides, allLegalPages, allPosts } from 'content-collections'
+import { allChangelogs, allDocs, allGuides, allLegalPages, allPosts } from 'content-collections'
 import { templateConfig } from '../../server/template-config.ts'
 import { indexedPages, type SeoPage } from './metadata.ts'
 import { type PageLinks, pageLinks } from './page-links.ts'
@@ -10,6 +10,7 @@ export function getPublicPages() {
     legal: allLegalPages,
     docs: allDocs,
     guides: allGuides,
+    changelogs: allChangelogs,
   })
 }
 

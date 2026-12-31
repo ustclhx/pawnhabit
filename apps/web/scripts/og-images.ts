@@ -30,6 +30,7 @@ function pages() {
     legal: read<Content['legal']>('allLegalPages'),
     docs: read<Content['docs']>('allDocs'),
     guides: read<NonNullable<Content['guides']>>('allGuides'),
+    changelogs: read<NonNullable<Content['changelogs']>>('allChangelogs'),
   })
 }
 

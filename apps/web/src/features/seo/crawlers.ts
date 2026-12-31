@@ -30,11 +30,11 @@ export function isSharePath(path: string): boolean {
 }
 
 /** 站点地图与 llms.txt 只列可索引的真实页面：排除分享页、`indexable: false` 与缺少译文的回退页 */
-const indexable = (pages: readonly SeoPage[]) =>
+export const indexablePages = (pages: readonly SeoPage[]) =>
   indexedPages(pages).filter((page) => !isSharePath(page.path))
 
 export function sitemap(pages: readonly SeoPage[], appUrl: string): string {
-  const listed = indexable(pages)
+  const listed = indexablePages(pages)
   const urls = listed
     .map((page) => {
       // hreflang 只关联真实存在译文的语言；声明了 alternates 的页面用声明的各语言地址
@@ -59,7 +59,7 @@ export function sitemap(pages: readonly SeoPage[], appUrl: string): string {
 /** 给 AI 助手读的站点索引（llmstxt.org 约定）；只用默认语言，避免同一内容重复列出。 */
 export function llmsTxt(pages: readonly SeoPage[], appUrl: string): string {
   const { defaultLocale } = templateConfig.i18n
-  const links = indexable(pages)
+  const links = indexablePages(pages)
     .filter((page) => page.locale === defaultLocale)
     .map(
       (page) =>

@@ -24,7 +24,7 @@ interface Post extends Linking {
   draft: boolean
   cover?: string | undefined
 }
-interface Page extends Linking {
+export interface Page extends Linking {
   slug: string
   locale: string
   title: string
@@ -70,6 +70,7 @@ export function publicPages(
     legal: readonly Page[]
     docs: readonly Page[]
     guides?: readonly Guide[]
+    changelogs?: readonly Page[]
   },
   now = new Date(),
   config = templateConfig,
@@ -170,7 +171,7 @@ export function publicPages(
       )
     }
     // 项目自有页面（pages.project.ts）与模板清单合并
-    pages.push(...projectPages({ locale, defaultLocale, now, config }))
+    pages.push(...projectPages({ locale, defaultLocale, now, config, content }))
     return pages
   })
 }

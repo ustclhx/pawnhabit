@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { LICENSES_INTRO } from '../copy.ts'
 import { ENGINE_RELEASE } from '../engine/release.ts'
 import { ChessPageFrame } from '../page-frame.tsx'
 import packages from './browser-packages.json'
@@ -9,10 +10,7 @@ const size = (bytes: number) => `${bytes.toLocaleString('en-US')} bytes`
 export function LicensesPage() {
   const { script, wasm, source } = ENGINE_RELEASE
   return (
-    <ChessPageFrame
-      page="licenses"
-      intro="The chess engine on this site is Stockfish 19, free software under the GNU General Public License, version 3 (GPLv3). You can download its complete source code below, free of charge. The chess pieces are in the public domain."
-    >
+    <ChessPageFrame page="licenses" intro={LICENSES_INTRO}>
       <Block title="Stockfish chess engine">
         <dl className="grid gap-3 text-body sm:grid-cols-4">
           <Row name="Version">
