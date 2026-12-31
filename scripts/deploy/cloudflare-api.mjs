@@ -225,6 +225,11 @@ export function createCloudflareApi({
           // 只保留错误类别，不带可能回显请求内容的消息
           throw new CloudflareApiError({ kind, action, reason: networkReason(error) })
         }
+        // 没跟随的重定向只看状态码：正文挂起或格式不对都不能盖掉它
+        if (isRead && response.status >= 300 && response.status < 400) {
+          response.body?.cancel().catch(() => {})
+          throw new CloudflareApiError({ kind, action, status: response.status })
+        }
         let payload = null
         try {
           payload = await response.json()
@@ -242,6 +247,9 @@ export function createCloudflareApi({
             status: response.status || undefined,
             codes,
           })
+        // 计时器可能晚于正文处理才触发，读完再按同一时钟核对一次
+        if (isRead && now() >= deadline)
+          throw new CloudflareApiError({ kind, action, reason: '请求超时' })
         return payload ?? {}
       } finally {
         clearTimeout(timer)

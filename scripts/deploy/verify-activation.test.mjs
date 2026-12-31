@@ -460,3 +460,47 @@ test('upload files yield the last deploy entry; config detects the binding', () 
   assert.equal(declaresVersionMetadata('{"name":"web-production"}'), false)
   assert.throws(() => declaresVersionMetadata('{"name":'), /不是合法 JSON/)
 })
+
+for (const late of ['the last deployment body', 'the health response'])
+  test(`the check fails when ${late} returns after the overall deadline`, async () => {
+    let clock = 0
+    let queries = 0
+    const lingering = late === 'the health response'
+    const api = createCloudflareApi({
+      token: 'tok',
+      accountId: 'acct',
+      now: () => clock,
+      fetch: async (input) => {
+        queries += 1
+        const name = new URL(input).pathname.split('/').at(-2)
+        const id = name === 'web-production' ? WEB.versionId : JOBS.versionId
+        const response = json({
+          success: true,
+          result: { deployments: [{ id: 'd', versions: [{ version_id: id, percentage: 100 }] }] },
+        })
+        if (lingering || queries < 2) return response
+        const body = await response.json()
+        return {
+          ok: true,
+          status: 200,
+          json: async () => {
+            clock = 120_001
+            return body
+          },
+        }
+      },
+    })
+    const { code, output } = await run({
+      api,
+      now: () => clock,
+      timeoutMs: 120_000,
+      checkHealthVersion: lingering,
+      fetch: async () => {
+        clock = 120_001
+        return healthReturning(WEB.versionId)()
+      },
+    })
+    assert.equal(queries, 2)
+    assert.equal(code, 1, output)
+    assert.match(output, /核对已到总时限 120 秒/)
+  })

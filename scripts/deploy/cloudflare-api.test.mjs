@@ -343,3 +343,60 @@ test('HTTP statuses, bad bodies, writes and non-network errors are sent once', a
   await assert.rejects(broken.client.list('kv'), /TypeError/)
   assert.equal(broken.sent.length, 1)
 })
+
+test('a valid body that arrives after the deadline counts as a timeout', async () => {
+  let clock = 0
+  let calls = 0
+  const client = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    now: () => clock,
+    sleep: async () => {
+      clock += 1_000
+    },
+    log: () => {},
+    fetch: async () => {
+      calls += 1
+      if (calls === 1) throw reset()
+      return {
+        ok: true,
+        status: 200,
+        json: async () => {
+          clock = 1_101
+          return { success: true, result: { deployments: [] } }
+        },
+      }
+    },
+  })
+  await assert.rejects(client.currentDeployment('web', { timeoutMs: 1_100 }), {
+    message: 'Worker 部署 列表失败：请求超时',
+  })
+  assert.equal(calls, 2)
+})
+
+for (const [name, respond] of [
+  ['a hanging body', (response) => response.write('{"errors":')],
+  ['a body with a malformed error list', (response) => response.end('{"errors":{}}')],
+])
+  test(`a redirect with ${name} still reports its status`, { timeout: 5_000 }, async (t) => {
+    let hits = 0
+    const server = createServer((_request, response) => {
+      hits += 1
+      response.writeHead(302, { location: '/target' })
+      respond(response)
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    t.after(() => {
+      server.closeAllConnections()
+      server.close()
+    })
+    const client = createCloudflareApi({
+      token: 'tok',
+      accountId: 'acct',
+      base: `http://127.0.0.1:${server.address().port}`,
+    })
+    await assert.rejects(client.currentDeployment('web', { timeoutMs: 2_000 }), {
+      message: 'Worker 部署 列表失败：HTTP 302',
+    })
+    assert.equal(hits, 1)
+  })
