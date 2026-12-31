@@ -400,3 +400,45 @@ for (const [name, respond] of [
     })
     assert.equal(hits, 1)
   })
+
+const ok = (body) => async () => new Response(body, { status: 200 })
+/** 正文发到一半连接断开 */
+const cutBody = async () =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"success":true,"result":['))
+        controller.error(new TypeError('terminated', { cause: { code: 'ECONNRESET' } }))
+      },
+    }),
+    { status: 200 },
+  )
+
+for (const kind of KINDS)
+  test(`${kind} list: only a valid empty array means nothing exists`, async () => {
+    const wrap = (list) => JSON.stringify({ success: true, result: list })
+    const shaped = (list) => wrap(kind === 'r2' ? { buckets: list } : list)
+    const read = (fetch) =>
+      createCloudflareApi({ token: 'tok', accountId: 'acct', fetch }).list(kind)
+    assert.deepEqual(await read(ok(shaped([]))), [])
+    for (const fetch of [
+      cutBody,
+      ok(''),
+      ok('<html>'),
+      ok('{"success":true}'),
+      ok(wrap(null)),
+      ok(wrap({})),
+      ok(shaped([null])),
+      ok(shaped([{}])),
+    ]) {
+      let calls = 0
+      await assert.rejects(
+        read((...args) => {
+          calls += 1
+          return fetch(...args)
+        }),
+        /列表失败：返回内容不完整或格式不对/,
+      )
+      assert.equal(calls, 1)
+    }
+  })

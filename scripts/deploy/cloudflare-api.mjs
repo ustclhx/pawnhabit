@@ -250,6 +250,8 @@ export function createCloudflareApi({
         // 计时器可能晚于正文处理才触发，读完再按同一时钟核对一次
         if (isRead && now() >= deadline)
           throw new CloudflareApiError({ kind, action, reason: '请求超时' })
+        // 正文断在中途、为空或不是 JSON 时 payload 是 null，不能当成「没有」
+        if (isRead && payload?.result == null) throw malformed(kind, action)
         return payload ?? {}
       } finally {
         clearTimeout(timer)
@@ -349,13 +351,21 @@ export function createCloudflareApi({
     return found
   }
 
+  /** 资源清单的一页：不是数组或有认不出名称与 ID 的项就算读取失败，否则会被当成资源不存在而重复创建。 */
+  function resources(kind, list, map) {
+    if (!Array.isArray(list) || !list.every(isRecord)) throw malformed(kind, 'list')
+    const items = list.map(map)
+    if (!items.every((item) => isText(item.id) && isText(item.name))) throw malformed(kind, 'list')
+    return items
+  }
+
   /** page / per_page 分页：直到本页不满、达到 total_count 或 total_pages。 */
   async function listPaged(kind, path, perPage, map) {
     const items = []
     for (let page = 1; page <= MAX_PAGES; page += 1) {
       const payload = await request(kind, 'list', `${path}?page=${page}&per_page=${perPage}`)
-      const result = Array.isArray(payload.result) ? payload.result : []
-      items.push(...result.map(map))
+      const { result } = payload
+      items.push(...resources(kind, result, map))
       const info = payload.result_info ?? {}
       if (result.length === 0 || result.length < (info.per_page ?? perPage)) return items
       if (typeof info.total_count === 'number' && items.length >= info.total_count) return items
@@ -371,8 +381,8 @@ export function createCloudflareApi({
       const query = new URLSearchParams({ per_page: '1000' })
       if (cursor) query.set('cursor', cursor)
       const payload = await request('r2', 'list', `/r2/buckets?${query}`)
-      const buckets = payload.result?.buckets ?? []
-      items.push(...buckets.map((item) => ({ id: item.name, name: item.name })))
+      const { buckets } = payload.result
+      items.push(...resources('r2', buckets, (item) => ({ id: item.name, name: item.name })))
       cursor = payload.result_info?.cursor
       if (!cursor || buckets.length === 0) return items
     }

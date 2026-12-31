@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { run } from './resources.mjs'
+import { fakeCloudflare } from './test-fixtures.mjs'
 
 const DEPLOY = 'wrangler.deploy.json'
 
 /** 一份检出：jobs 要用队列和 KV，web 只有不带账号的站需要的绑定 */
-function checkout(t, template) {
+function checkout(t, template, jobsBindings = {}) {
   const root = mkdtempSync(join(tmpdir(), 'resources-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const write = (app, file, value) => {
@@ -25,6 +26,7 @@ function checkout(t, template) {
       production: {
         name: 'acme-jobs-production',
         kv_namespaces: [{ binding: 'CACHE', id: '0'.repeat(32) }],
+        ...jobsBindings,
       },
     },
   })
@@ -111,3 +113,37 @@ test('清单读取首次断线、之后挂起：限时停下，不进入创建',
   assert.deepEqual(sent, ['GET', 'GET', 'GET'])
   assert.match(lines.join('\n'), /请求超时/)
 })
+
+for (const [kind, path] of [
+  ['KV', '/storage/kv/namespaces'],
+  ['R2', '/r2/buckets'],
+  ['Queues', '/queues'],
+  ['Hyperdrive', '/hyperdrive/configs'],
+])
+  test(`${kind} 清单返回 200 但正文残缺：--apply 停下，不创建任何资源`, async (t) => {
+    const root = checkout(t, 'export default { auth: { enabled: true } }', {
+      hyperdrive: [{ binding: 'HYPERDRIVE', id: '0'.repeat(32) }],
+      r2_buckets: [{ binding: 'FILES', bucket_name: 'acme-files-production' }],
+      queues: { producers: [{ binding: 'EMAIL', queue: 'acme-email-production' }] },
+    })
+    const fake = fakeCloudflare()
+    const methods = []
+    const lines = []
+    const log = (line) => lines.push(line)
+    const code = await run({
+      root,
+      argv: ['--env', 'production', '--apply', '--allow-production'],
+      env: { CLOUDFLARE_API_TOKEN: 'tok', CLOUDFLARE_ACCOUNT_ID: 'acct' },
+      fetch: async (input, init) => {
+        methods.push(init.method)
+        return new URL(input).pathname.endsWith(path)
+          ? new Response('{"success":true,"result":', { status: 200 })
+          : fake.fetch(input, init)
+      },
+      log,
+      error: log,
+    })
+    assert.equal(code, 1, lines.join('\n'))
+    assert.match(lines.join('\n'), new RegExp(`${kind} 列表失败：返回内容不完整或格式不对`))
+    assert.ok(methods.every((method) => method === 'GET'))
+  })
