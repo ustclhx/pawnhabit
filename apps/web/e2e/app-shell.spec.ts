@@ -77,16 +77,21 @@ test.describe('sidebar 布局', () => {
     // 还没有任何通知时不渲染通知块
     await expect(page.getByTestId('notification-unread')).toHaveCount(0)
     // 底部升级与账户入口
-    await expect(page.getByRole('link', { name: 'View plans' })).toBeVisible()
+    if (templateConfig.billing.enabled)
+      await expect(page.getByRole('link', { name: 'View plans' })).toBeVisible()
     await expect(
       page.getByRole('button', {
         name: message('app_shell_account_menu').replace('{name}', 'Shell Tester'),
       }),
     ).toBeVisible()
 
-    await workspaceNav.getByRole('link', { name: 'Usage' }).click()
-    await expect(page).toHaveURL(/\/usage$/)
-    await expect(workspaceNav.getByRole('link', { name: 'Usage' })).toHaveAttribute(
+    // 关闭积分的项目没有用量页，换成始终有的空间设置
+    const target = templateConfig.credits.enabled
+      ? { name: 'Usage', url: /\/usage$/ }
+      : { name: message('app_workspace_settings'), url: /\/settings$/ }
+    await workspaceNav.getByRole('link', { name: target.name }).click()
+    await expect(page).toHaveURL(target.url)
+    await expect(workspaceNav.getByRole('link', { name: target.name })).toHaveAttribute(
       'aria-current',
       'page',
     )
@@ -95,7 +100,7 @@ test.describe('sidebar 布局', () => {
       'page',
     )
     // 顶部条标题即页面唯一的 h1，正文不再重复「Credit usage」标题
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Usage')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(target.name)
     await expect(page.getByRole('heading', { name: 'Credit usage' })).toHaveCount(0)
 
     // 内容区：surface-2 圆角面板，与侧边栏之间 8px 外边距
@@ -108,8 +113,10 @@ test.describe('sidebar 布局', () => {
     await expect(shell(page)).toHaveAttribute('data-state', 'collapsed')
     await expect.poll(async () => (await shell(page).boundingBox())?.width).toBe(64)
     // 收起后名称只给读屏，底部升级入口变为图标
-    await expect(page.getByRole('link', { name: 'Upgrade your plan' })).toBeVisible()
-    await expect(page.getByRole('link', { name: 'View plans' })).toBeHidden()
+    if (templateConfig.billing.enabled) {
+      await expect(page.getByRole('link', { name: 'Upgrade your plan' })).toBeVisible()
+      await expect(page.getByRole('link', { name: 'View plans' })).toBeHidden()
+    }
 
     // 服务端首屏即按 cookie 输出收起状态（不依赖客户端修正）
     const html = await (await page.request.get(home)).text()
@@ -169,11 +176,12 @@ test.describe('sidebar 布局', () => {
 
     const base = page.url().replace(/\/settings$/, '')
     for (const [path, title] of [
-      ['usage', 'Usage'],
-      ['billing', 'Billing'],
-      ['chat', 'Chat'],
+      ['', message('app_shell_nav_home')],
+      ...(templateConfig.credits.enabled ? ([['/usage', 'Usage']] as const) : []),
+      ...(templateConfig.billing.enabled ? ([['/billing', 'Billing']] as const) : []),
+      ...(templateConfig.ai.text.enabled ? ([['/chat', 'Chat']] as const) : []),
     ] as const) {
-      await page.goto(`${base}/${path}`)
+      await page.goto(`${base}${path}`)
       // dev 页面会继续发起请求，不等 networkidle：等目标页标题与水合信号即可
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(title)
       await hydrated()
@@ -206,14 +214,20 @@ test.describe('sidebar 布局', () => {
   test('顶部条不出标题的页面（shellTitle: false）：正文的 h1 是唯一的页面标题', async ({
     page,
   }) => {
+    test.skip(
+      !templateConfig.ai.text.enabled && !templateConfig.plugins.agents,
+      '文字对话与 agents 插件都未启用，没有这类页面',
+    )
     test.slow()
     const base = (await newUser(page)).replace(/\/$/, '')
     const missing = newId()
-    const pages = [
-      { path: `${base}/chat/${missing}`, h1: 'Conversation not found', status: 404 },
-      // 临时上下文页：没有令牌即令牌无效状态
-      { path: `${base}/chat/context`, h1: 'Chat about this result' },
-    ]
+    const pages: { path: string; h1: string; status?: number }[] = []
+    if (templateConfig.ai.text.enabled)
+      pages.push(
+        { path: `${base}/chat/${missing}`, h1: 'Conversation not found', status: 404 },
+        // 临时上下文页：没有令牌即令牌无效状态
+        { path: `${base}/chat/context`, h1: 'Chat about this result' },
+      )
     if (templateConfig.plugins.agents)
       pages.push({ path: `${base}/agents/${missing}`, h1: 'Conversation not found', status: 404 })
     await expectSingleH1(page, pages)

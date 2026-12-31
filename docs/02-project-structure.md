@@ -210,7 +210,7 @@ Nightly 的端到端测试和自托管都直接启动 Vite，不会运行那些�
 |---|---|---|
 | `hydration` | `'eager'`（默认）/ `'after-paint'` | `after-paint` 去掉 modulepreload，水合入口在首次内容绘制后才下载；首帧更早，可交互稍晚 |
 | `criticalCss` | `'full'`（默认）/ `'used'` | `used` 每页只内联本页 DOM 用到的规则（另保留全部 `@font-face`、`.dark`、`:has()`、`::before`/`::after` 以外的伪元素规则，以及条件与本页 `<html>` 属性相符的 `:root[...]`/`:lang()` 规则），完整样式表首帧后加载；项目可在 `apps/web/scripts/critical-css.project.mjs` 追加保留规则 |
-| `homeScriptGzipBudget` | `null`（默认）/ 字节数 | 首页客户端静态闭包 gzip 合计上限，超出时 `pnpm build` 失败；同时把首页闭包中的 zod schema 从警告升为失败 |
+| `homeScriptGzipBudget` | `null`（默认）/ 字节数 | 首页自动下载的脚本 gzip 合计上限，超出时 `pnpm build` 失败。水合闭包、水合闭包加上空闲后加载的全站横幅（`site-banners-loader.tsx`）各算一次，两个数都打印、都不得超出；新增空闲后自动加载的模块要登记到 `check-home-bundle.mjs` 的 `IDLE_SOURCES`。设了数字时同时把首页闭包中的 zod schema 从警告升为失败 |
 
 构建后处理（`apps/web/scripts/inline-critical-css.mjs` + `marketing-html.mjs`）逐页比对改写前后 head 中的 title、meta、
 canonical、alternate、图标与 JSON-LD，不一致即构建失败。开启 `used` 后用

@@ -3,6 +3,7 @@ import { capture, grant, hold } from '@pawnhabit/credits'
 import { createDb } from '@pawnhabit/db'
 import { readLocalEnv } from '@pawnhabit/db/worktree-env'
 import { expect, test } from '@playwright/test'
+import templateConfig from '../../../template.config.ts'
 import {
   adminMessage,
   fixtureDb,
@@ -22,6 +23,7 @@ test('billing administration hides data from unauthenticated visitors', async ({
 })
 
 test('fresh platform admin can list and reject without payment credentials', async ({ page }) => {
+  test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有退款审核与付款列表')
   const sql = fixtureDb()
   const email = `admin-billing-${randomUUID()}@example.com`
   const id = randomUUID()

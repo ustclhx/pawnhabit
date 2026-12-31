@@ -11,6 +11,7 @@ test('signup credits arrive once the email is verified and cannot be claimed aga
     templateConfig.auth.requireEmailVerification,
     'This flow begins with an unverified session',
   )
+  test.skip(!templateConfig.credits.enabled, '关闭积分的项目没有注册赠送')
   // 衍生项目可把注册赠送设为 0：此时账户页没有领取入口，用例不适用。
   test.skip(
     templateConfig.billing.signupBonusCredits === 0,

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { newId } from '@pawnhabit/shared'
 import { expect, type Route, test } from '@playwright/test'
+import templateConfig from '../../../template.config.ts'
 import {
   adminMessage,
   fixtureDb,
@@ -21,6 +22,7 @@ test('model administration is hidden from non-admins', async ({ page }) => {
 })
 
 test('platform admin can create, edit, disable and enable a model', async ({ page }) => {
+  test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有模型管理')
   // 新建、编辑、复制各在自己的页面，冷启动的 dev 服务首次编译这些路由较慢
   test.setTimeout(120_000)
   const sql = fixtureDb()
@@ -275,6 +277,7 @@ test('platform admin can create, edit, disable and enable a model', async ({ pag
 test('model edit page: bad ids are 404 and the longest key fits a phone screen', async ({
   page,
 }) => {
+  test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有模型管理')
   test.setTimeout(120_000)
   const sql = fixtureDb()
   const email = `admin-models-long-${randomUUID()}@example.com`

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { METRICS_VERSION } from '@pawnhabit/db'
 import { expect, type Page, type Request, test } from '@playwright/test'
+import templateConfig from '../../../template.config.ts'
 import { markMetricsVerified } from '../test/metrics-verified.ts'
 import {
   adminMessage,
@@ -386,9 +387,11 @@ test('指标读取失败时只有指标区块报错，可重试；侧栏与公�
   await expect(
     page.getByRole('heading', { name: adminMessage('admin_dashboard_metrics_error') }),
   ).toBeVisible()
-  await expect(
-    page.getByRole('list', { name: adminMessage('admin_dashboard_pending') }),
-  ).toBeVisible()
+  // 待处理列表的核心项只有退款，关闭计费又没有插件登记待处理项时整块不出现
+  if (templateConfig.billing.enabled)
+    await expect(
+      page.getByRole('list', { name: adminMessage('admin_dashboard_pending') }),
+    ).toBeVisible()
   await expect(page.getByRole('navigation').first()).toBeVisible()
   expect((await page.request.get('/')).status()).toBe(200)
   fail = false

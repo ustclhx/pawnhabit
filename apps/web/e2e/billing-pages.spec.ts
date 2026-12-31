@@ -107,6 +107,7 @@ test('PayPal return offers capture only for an uncanceled order', async ({ page 
 test('ordinary members see their own ledger without workspace credits or billing history', async ({
   page,
 }) => {
+  test.skip(!templateConfig.credits.enabled, '关闭积分的项目没有用量页')
   const sql = fixtureDb()
   const email = `billing-member-${randomUUID()}@example.com`
   const workspaceId = randomUUID()
@@ -166,6 +167,7 @@ test('ordinary members see their own ledger without workspace credits or billing
 })
 
 test('用量页两张表在 390px 下于盒内横向滚动，页面本身不横向滚动', async ({ page }) => {
+  test.skip(!templateConfig.credits.enabled, '关闭积分的项目没有用量页')
   const sql = fixtureDb()
   try {
     await simulateClientIp(page)

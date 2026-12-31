@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
+import templateConfig from '../../../template.config.ts'
 import { fulfillWithStripeAvailable, requestData } from './billing-actions-helper.ts'
 import {
   adminMessage,
@@ -18,6 +19,7 @@ import { stubTurnstile } from './turnstile.ts'
 // 通过后用原参数自动继续；AI 经 MCP 发起的敏感操作由管理员在确认页验证后执行。
 
 type Sql = ReturnType<typeof fixtureDb>
+const adminMcp = Boolean((templateConfig.plugins as Record<string, unknown>)['admin-mcp'])
 
 /** 后台布局的退出按钮在水合后才可用：此前的点击落在未接管的元素上 */
 const hydrated = (page: Page) =>
@@ -57,6 +59,7 @@ async function markStripeAvailable(page: Page) {
 }
 
 test('部分退款：填写金额后被要求验证，邮箱验证码通过后按原金额自动提交', async ({ page }) => {
+  test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有退款审核')
   const sql = fixtureDb()
   const plan = randomUUID()
   const price = randomUUID()
@@ -159,6 +162,7 @@ test('MCP 发起积分调整：打开确认链接、验证后确认，余额变�
   page,
   request,
 }) => {
+  test.skip(!adminMcp || !templateConfig.credits.enabled, '未启用管理员 MCP 插件或积分')
   const sql = fixtureDb()
   try {
     const admin = await makeAdmin(page, sql, 'step-up-confirm')
@@ -293,6 +297,8 @@ test('确认页：随机 UUID 与非 UUID 的链接返回 404，「不存在」�
   for (const id of [randomUUID(), 'not-a-uuid']) {
     const response = await page.goto(`/admin/confirm/${id}`)
     expect(response?.status()).toBe(404)
+    // 未启用管理员 MCP 插件时没有确认页，地址本身仍是 404
+    if (!adminMcp) continue
     await expect(page.getByText('Confirmation not found', { exact: true })).toBeVisible()
     // 顶部返回按钮（aria-label）与面板内按钮同名
     await expect(page.getByRole('link', { name: 'Back to confirmations' })).toHaveCount(2)

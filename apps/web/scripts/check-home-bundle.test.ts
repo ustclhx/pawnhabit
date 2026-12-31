@@ -1,10 +1,19 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  automaticScripts,
   budgetViolation,
   checkHomeBundle,
   checkServerHomeBundle,
@@ -26,6 +35,21 @@ function fixture(files: Record<string, string>) {
   mkdirSync(join(dir, '.vite'))
   for (const [path, content] of Object.entries(files)) writeFileSync(join(dir, path), content)
   return dir
+}
+
+/** 以给定预算运行整个检查脚本，返回错误输出 */
+function runCheck(root: string, homeScriptGzipBudget: number) {
+  const client = join(root, 'dist/client')
+  mkdirSync(join(root, 'dist/.build'), { recursive: true })
+  mkdirSync(client, { recursive: true })
+  copyFileSync(join(root, 'index.html'), join(client, 'index.html'))
+  cpSync(join(root, 'assets'), join(client, 'assets'), { recursive: true })
+  writeFileSync(
+    join(root, 'dist/.build/marketing-performance.json'),
+    JSON.stringify({ prerender: true, homeScriptGzipBudget }),
+  )
+  const script = fileURLToPath(new URL('./check-home-bundle.mjs', import.meta.url))
+  return spawnSync(process.execPath, [script, client], { encoding: 'utf8' }).stderr
 }
 
 afterEach(() => {
@@ -222,21 +246,43 @@ describe('首页包检查', () => {
     })
     const { gzipBytes, hydrationGzipBytes } = checkHomeBundle(root)
     expect(hydrationGzipBytes).toBeGreaterThan(gzipBytes)
-    const client = join(root, 'dist/client')
-    mkdirSync(join(root, 'dist/.build'), { recursive: true })
-    mkdirSync(join(client, 'assets'), { recursive: true })
-    for (const name of ['index.html', 'assets/entry.js', 'assets/routes.js'])
-      copyFileSync(join(root, name), join(client, name))
-    const run = (homeScriptGzipBudget: number) => {
-      writeFileSync(
-        join(root, 'dist/.build/marketing-performance.json'),
-        JSON.stringify({ prerender: true, homeScriptGzipBudget }),
-      )
-      const script = fileURLToPath(new URL('./check-home-bundle.mjs', import.meta.url))
-      return spawnSync(process.execPath, [script, client], { encoding: 'utf8' }).stderr
-    }
+    const run = (budget: number) => runCheck(root, budget)
     expect(run(hydrationGzipBytes - 1)).toContain('超出预算')
     expect(run(hydrationGzipBytes)).not.toContain('超出预算')
+  })
+
+  it('空闲后加载的横幅计入另一份合计，合计超出预算同样失败；找不到横幅分包时失败', () => {
+    const pages = {
+      'index.html': '<script type="module" src="/assets/entry.js"></script>',
+      'assets/entry.js': 'import("./routes.js");',
+      'assets/routes.js': 'const load=()=>import("./banners.js");',
+    }
+    const banners = {
+      'assets/banners.js': 'import"./button.js";export const a=1;',
+      'assets/button.js': 'export const b=2;',
+    }
+    const root = fixture({
+      ...pages,
+      ...banners,
+      'assets/banners.js.map': JSON.stringify({
+        sources: ['../../src/features/app-shell/site-banners.tsx'],
+      }),
+    })
+    const { hydration, hydrationGzipBytes } = checkHomeBundle(root)
+    expect(hydration).not.toContain('/assets/banners.js')
+    const all = automaticScripts(root, hydration)
+    expect(all.files.sort()).toEqual([
+      '/assets/banners.js',
+      '/assets/button.js',
+      '/assets/entry.js',
+      '/assets/routes.js',
+    ])
+    expect(all.gzipBytes).toBeGreaterThan(hydrationGzipBytes)
+    expect(runCheck(root, all.gzipBytes - 1)).toContain('含空闲后加载的横幅')
+    expect(runCheck(root, all.gzipBytes)).not.toContain('超出预算')
+
+    rmSync(root, { recursive: true, force: true })
+    expect(runCheck(fixture({ ...pages, ...banners }), 1_000_000)).toContain('IDLE_SOURCES')
   })
 
   it('加载器内联脚本中的入口路径也计入首页闭包', () => {
