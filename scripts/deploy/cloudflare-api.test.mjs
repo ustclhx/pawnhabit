@@ -134,6 +134,8 @@ test('network failures keep only the error category', async () => {
   const client = createCloudflareApi({
     token: 'tok',
     accountId: 'acct',
+    sleep: async () => {},
+    log: () => {},
     fetch: async () => {
       throw new TypeError('fetch failed for https://api.cloudflare.com?token=tok', {
         cause: { code: 'ENOTFOUND' },
@@ -146,4 +148,92 @@ test('network failures keep only the error category', async () => {
     return true
   })
   assert.throws(() => createCloudflareApi({ token: '', accountId: 'a' }), /CLOUDFLARE_API_TOKEN/)
+})
+
+const reset = () => new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } })
+
+/** 前 `drops` 次断线，之后交给假接口；记录发出的方法、等待时间与重试提示。 */
+function flaky(drops, { fake = fakeCloudflare(), error = reset } = {}) {
+  const sent = []
+  const waits = []
+  const lines = []
+  const client = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    fetch: async (input, init) => {
+      sent.push(init.method)
+      if (sent.length <= drops) throw error()
+      return fake.fetch(input, init)
+    },
+    sleep: async (ms) => waits.push(ms),
+    log: (line) => lines.push(line),
+  })
+  return { client, sent, waits, lines }
+}
+
+test('a dropped read is sent again and each retry prints only the error code', async () => {
+  const fake = () => fakeCloudflare({ kv: [{ id: 'k', title: 'cache' }] })
+  const once = flaky(1, { fake: fake() })
+  assert.deepEqual(await once.client.list('kv'), [{ id: 'k', name: 'cache' }])
+  assert.deepEqual(once.sent, ['GET', 'GET'])
+  assert.deepEqual(once.waits, [1_000])
+  assert.deepEqual(once.lines, ['Cloudflare 读取断线（ECONNRESET），第 2/3 次尝试'])
+
+  const connect = flaky(2, {
+    fake: fake(),
+    error: () => new TypeError('fetch failed', { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }),
+  })
+  assert.equal((await connect.client.list('kv')).length, 1)
+  assert.equal(connect.sent.length, 3)
+})
+
+test('three drops report the original error', async () => {
+  const { client, sent, lines } = flaky(3)
+  await assert.rejects(client.currentDeployment('web'), {
+    message: 'Worker 部署 列表失败：网络错误（ECONNRESET）',
+  })
+  assert.equal(sent.length, 3)
+  assert.equal(lines.length, 2)
+})
+
+test('a retry never outlives the time the caller has left', async () => {
+  const { client, sent } = flaky(1)
+  await assert.rejects(client.currentDeployment('web', { timeoutMs: 500 }), /ECONNRESET/)
+  assert.equal(sent.length, 1)
+})
+
+test('HTTP statuses, bad bodies, writes and non-network errors are sent once', async () => {
+  const denied = flaky(0, { fake: fakeCloudflare({}, { deny: { 'kv:list': 403 } }) })
+  await assert.rejects(denied.client.list('kv'), /HTTP 403/)
+  assert.equal(denied.sent.length, 1)
+
+  for (const status of [404, 500, 200]) {
+    let calls = 0
+    const client = createCloudflareApi({
+      token: 'tok',
+      accountId: 'acct',
+      fetch: async () => {
+        calls += 1
+        return new Response('not json', { status })
+      },
+    })
+    await assert.rejects(client.currentDeployment('web'), CloudflareApiError)
+    assert.equal(calls, 1)
+  }
+
+  for (const [kind, options] of [
+    ['kv', {}],
+    ['r2', {}],
+    ['queue', {}],
+    ['hyperdrive', { connectionString: SECRET_URL }],
+  ]) {
+    const write = flaky(1)
+    await assert.rejects(write.client.create(kind, 'name', options), /ECONNRESET/)
+    assert.deepEqual(write.sent, ['POST'])
+    assert.deepEqual(write.lines, [])
+  }
+
+  const broken = flaky(1, { error: () => new TypeError('invalid header') })
+  await assert.rejects(broken.client.list('kv'), /TypeError/)
+  assert.equal(broken.sent.length, 1)
 })

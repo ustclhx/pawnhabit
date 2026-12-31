@@ -49,6 +49,9 @@ const DEFAULT_PER_PAGE = 20
 const DOMAINS_PER_PAGE = 100
 /** 发布用的只读请求的单次时限 */
 export const DEPLOYMENT_TIMEOUT_MS = 15_000
+/** 只读请求没收到响应（连接被重置、超时）时最多发几次，以及两次之间等多久。 */
+const READ_ATTEMPTS = 3
+const RETRY_DELAY_MS = 1_000
 
 /** 各资源读取 / 创建所需的令牌权限（官方 API 参考的 Token permissions，取最小的一项）。 */
 export const PERMISSIONS = {
@@ -90,6 +93,13 @@ const ACTION_LABELS = { create: '创建', list: '列表', read: '读取', verify
 function networkReason(error) {
   const name = String(error?.cause?.code ?? error?.name ?? '')
   return `网络错误（${/^(?:E[A-Z]+|UND_ERR_[A-Z_]+|[A-Za-z]*(?:Error|Exception))$/.test(name) ? name : 'unknown'}）`
+}
+
+/** 没收到响应的网络错误返回错误码，可以重发；其他异常返回 null。 */
+function droppedCode(error) {
+  if (error?.name === 'TimeoutError') return '请求超时'
+  const code = String(error?.cause?.code ?? '')
+  return /^(?:E[A-Z]+|UND_ERR_[A-Z_]+)$/.test(code) ? code : null
 }
 
 export class CloudflareApiError extends Error {
@@ -143,68 +153,94 @@ export function originFromConnectionString(connectionString) {
 
 /**
  * 创建 API 客户端。`fetch` 可注入，测试用假实现；所有方法返回 `{ id, name }` 列表或单项。
- * R2 桶没有 ID，以桶名作为 id。
+ * R2 桶没有 ID，以桶名作为 id。GET 请求断线时按 READ_ATTEMPTS 重发，写请求只发一次。
  */
 export function createCloudflareApi({
   token,
   accountId,
   fetch = globalThis.fetch,
   base = API_BASE,
+  sleep = defaultSleep,
+  log = console.error,
 }) {
   if (!token || !accountId) throw new Error('需要 CLOUDFLARE_API_TOKEN 与 CLOUDFLARE_ACCOUNT_ID')
   const root = `${base}/accounts/${encodeURIComponent(accountId)}`
 
-  async function request(kind, action, path, { method = 'GET', body, signal, prefix = root } = {}) {
-    let response
-    try {
-      response = await fetch(`${prefix}${path}`, {
-        method,
-        headers: {
-          authorization: `Bearer ${token}`,
-          ...(body ? { 'content-type': 'application/json' } : {}),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-        ...(signal && { signal }),
-      })
-    } catch (error) {
-      if (error?.name === 'TimeoutError')
-        throw new CloudflareApiError({ kind, action, reason: '请求超时' })
-      // 只保留错误类别，不带可能回显请求内容的消息
-      throw new CloudflareApiError({
-        kind,
-        action,
-        reason: networkReason(error),
-      })
+  /**
+   * `timed` 时每次发送单独限时 DEPLOYMENT_TIMEOUT_MS；`timeoutMs` 是调用方的剩余时间，
+   * 连同重试一起不超过它。只重发没收到响应的 GET：收到状态码或正文不合格都不重发。
+   */
+  async function request(
+    kind,
+    action,
+    path,
+    { method = 'GET', body, prefix = root, timed = false, timeoutMs } = {},
+  ) {
+    const deadline = Date.now() + (timeoutMs ?? Number.POSITIVE_INFINITY)
+    for (let attempt = 1; ; attempt += 1) {
+      const controller = timed ? new AbortController() : null
+      const timer =
+        controller &&
+        setTimeout(
+          () => controller.abort(new DOMException('timeout', 'TimeoutError')),
+          Math.max(1, Math.min(deadline - Date.now(), DEPLOYMENT_TIMEOUT_MS)),
+        )
+      try {
+        let response
+        try {
+          response = await fetch(`${prefix}${path}`, {
+            method,
+            headers: {
+              authorization: `Bearer ${token}`,
+              ...(body ? { 'content-type': 'application/json' } : {}),
+            },
+            body: body ? JSON.stringify(body) : undefined,
+            ...(controller && { signal: controller.signal }),
+          })
+        } catch (error) {
+          const code = droppedCode(error)
+          if (
+            method === 'GET' &&
+            code &&
+            attempt < READ_ATTEMPTS &&
+            deadline - Date.now() > RETRY_DELAY_MS
+          ) {
+            log(`Cloudflare 读取断线（${code}），第 ${attempt + 1}/${READ_ATTEMPTS} 次尝试`)
+            await sleep(RETRY_DELAY_MS)
+            continue
+          }
+          if (error?.name === 'TimeoutError')
+            throw new CloudflareApiError({ kind, action, reason: '请求超时' })
+          // 只保留错误类别，不带可能回显请求内容的消息
+          throw new CloudflareApiError({ kind, action, reason: networkReason(error) })
+        }
+        let payload = null
+        try {
+          payload = await response.json()
+        } catch (error) {
+          if (error?.name === 'TimeoutError')
+            throw new CloudflareApiError({ kind, action, reason: '请求超时' })
+        }
+        const codes = (payload?.errors ?? [])
+          .map((item) => item?.code)
+          .filter((code) => Number.isInteger(code))
+        if (!response.ok || payload?.success === false)
+          throw new CloudflareApiError({
+            kind,
+            action,
+            status: response.status || undefined,
+            codes,
+          })
+        return payload ?? {}
+      } finally {
+        clearTimeout(timer)
+      }
     }
-    let payload = null
-    try {
-      payload = await response.json()
-    } catch (error) {
-      if (error?.name === 'TimeoutError')
-        throw new CloudflareApiError({ kind, action, reason: '请求超时' })
-    }
-    const codes = (payload?.errors ?? [])
-      .map((item) => item?.code)
-      .filter((code) => Number.isInteger(code))
-    if (!response.ok || payload?.success === false)
-      throw new CloudflareApiError({ kind, action, status: response.status || undefined, codes })
-    return payload ?? {}
   }
 
-  /** 只读请求加单次限时：取 `timeoutMs`（调用方剩余时间）与 DEPLOYMENT_TIMEOUT_MS 的较小值，调用方放不宽单次上限。 */
-  async function read(kind, action, path, { timeoutMs = DEPLOYMENT_TIMEOUT_MS, prefix } = {}) {
-    const limit = Math.max(1, Math.min(timeoutMs, DEPLOYMENT_TIMEOUT_MS))
-    const controller = new AbortController()
-    const timer = setTimeout(
-      () => controller.abort(new DOMException('timeout', 'TimeoutError')),
-      limit,
-    )
-    try {
-      return await request(kind, action, path, { signal: controller.signal, prefix })
-    } finally {
-      clearTimeout(timer)
-    }
-  }
+  /** 只读请求加限时：单次不超过 DEPLOYMENT_TIMEOUT_MS，调用方放不宽这个上限。 */
+  const read = (kind, action, path, { timeoutMs, prefix } = {}) =>
+    request(kind, action, path, { prefix, timed: true, timeoutMs })
 
   const malformed = (kind, action, reason = '返回内容不完整或格式不对') =>
     new CloudflareApiError({ kind, action, reason })
