@@ -780,6 +780,43 @@ describe('横幅脚本取不到（features/app-shell/site-banners-loader.tsx，�
   })
 })
 
+describe('法律页的短地址', () => {
+  it.each(['privacy', 'terms', 'refund'])(
+    '/%s 直接显示 /legal/ 下的同一页，脚本接管后内容还在，没有报错',
+    async (name) => {
+      const read = async (path: string) => {
+        const response = await visit(path)
+        expect(response.status, path).toBe(200)
+        const html = await response.text()
+        return {
+          article: /<article.*<\/article>/s.exec(html)?.[0],
+          canonical: /<link rel="canonical" href="([^"]+)"/.exec(html)?.[1],
+        }
+      }
+      const original = await read(`/legal/${name}`)
+      expect(original.article?.length).toBeGreaterThan(1_000)
+      expect(new URL(original.canonical ?? '').pathname).toBe(`/legal/${name}`)
+      expect(await read(`/${name}?utm_source=a`)).toEqual(original)
+
+      const browser = await chromium.launch()
+      try {
+        const page = await browser.newPage()
+        const problems: string[] = []
+        page.on('pageerror', (error) => problems.push(error.message))
+        page.on('console', (entry) => entry.type() === 'error' && problems.push(entry.text()))
+        await page.goto(new URL(`/${name}`, context.url).href, { waitUntil: 'networkidle' })
+        await page.locator('html[data-hydrated]').waitFor({ state: 'attached' })
+        expect(new URL(page.url()).pathname).toBe(`/${name}`)
+        expect(await page.locator('article h1').isVisible()).toBe(true)
+        expect((await page.locator('article').innerText()).length).toBeGreaterThan(500)
+        expect(problems).toEqual([])
+      } finally {
+        await browser.close()
+      }
+    },
+  )
+})
+
 describe('主 Worker 故障', () => {
   it('绑定调用抛错：动态请求是带编号、不缓存的 503，首页照常', async () => {
     const response = await fetch(`${context.fault}/api/throw`)

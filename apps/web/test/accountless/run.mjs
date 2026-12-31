@@ -126,12 +126,49 @@ assert.deepEqual([...chapters.keys()].sort(), [...listed].sort())
 for (const [path, body] of chapters)
   assert.ok(body.length > 50, `/llms-full.txt 里 ${path} 没有正文`)
 assert.doesNotMatch(full.body, /\{\{|\bpending\b/)
-// 短地址直接到法律页；没有的语言前缀照旧 404
+// 法律页的短地址：不跳转，内容与规范地址都是 /legal/ 下那一页的；没有的语言前缀照旧 404
+const article = (html) => /<article.*<\/article>/s.exec(html)?.[0]
+/** 规范地址、分享地址与分享图；标签里的 nonce 每次不同，只取地址 */
+const addressTags = (html) =>
+  [
+    /<link rel="canonical" href="([^"]+)"/,
+    /<meta property="og:url" content="([^"]+)"/,
+    /<meta property="og:image" content="([^"]+)"/,
+  ].map((tag) => tag.exec(html)?.[1])
+const index = await request('/llms.txt')
 for (const name of ['privacy', 'terms', 'refund']) {
-  const { headers } = await expectStatus(`/${name}`, 301)
-  assert.equal(new URL(headers.get('location'), site.url).pathname, `/legal/${name}`)
+  const legal = (await expectStatus(`/legal/${name}`, 200, HTML)).body
+  assert.ok(article(legal)?.length > 1000, `/legal/${name} 没有正文`)
+  assert.deepEqual(
+    addressTags(legal).map((url) => new URL(url).pathname),
+    [`/legal/${name}`, `/legal/${name}`, `/og/en/legal/${name}.png`],
+  )
+  for (const query of ['', '?utm_source=a']) {
+    const { body } = await expectStatus(`/${name}${query}`, 200, HTML)
+    assert.equal(article(body), article(legal), `/${name}${query} 的正文与 /legal/${name} 不同`)
+    assert.deepEqual(addressTags(body), addressTags(legal), `/${name}${query} 的规范地址或分享地址`)
+  }
+  // 尾斜杠与大小写：和 /legal/ 下的地址同样处理。路由名不分大小写，/legal/ 后面的内容名区分
+  for (const [short, original] of [
+    [`/${name}/`, `/legal/${name}/`],
+    [`/${name.toUpperCase()}`, `/LEGAL/${name}`],
+  ]) {
+    const [actual, expected] = await Promise.all(
+      [short, original].map(async (path) => {
+        const { status, headers, body } = await request(path, HTML)
+        const target = headers.get('location')?.replace('/legal/', '/')
+        return { status, target, article: article(body) }
+      }),
+    )
+    assert.deepEqual(actual, expected, short)
+  }
   await expectStatus(`/zh/${name}`, 404)
-  assert.ok(!listed.includes(`/${name}`), `站点地图不该有 /${name}`)
+  for (const [file, text] of [
+    ['站点地图', sitemap.body],
+    ['/llms.txt', index.body],
+    ['/llms-full.txt', full.body],
+  ])
+    assert.ok(!new RegExp(`//[^/\\s]+/${name}\\b`).test(text), `${file} 不该有 /${name}`)
 }
 // 静态目录由平台直接返回，标记写在 public/_headers：分享图一直不收录，其余随整站开关
 const asset = /\/assets\/[\w.-]+\.js/.exec((await request('/', HTML)).body)?.[0]

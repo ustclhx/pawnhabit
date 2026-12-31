@@ -1,3 +1,7 @@
+const PRIVACY = ['PawnHabit', 'support@pawnhabit.com', 'not uploaded']
+const TERMS = ['PawnHabit', 'support@pawnhabit.com', 'free']
+const REFUND = ['PawnHabit', 'support@pawnhabit.com', 'does not sell anything']
+
 /**
  * 上线检查（check-geo.mjs）要在页面源码里找到的文字：产品定位、关键数字、对比表里的要点、每个套餐的价格。
  * 键是页面路径（非默认语言带前缀），值是必须原样出现的文字，空格多少与大小写不计，例如：
@@ -39,7 +43,10 @@ export const PROJECT_GEO_FACTS = {
   ],
   '/licenses': ['Stockfish 19', 'GNU General Public License', 'public domain'],
   '/changelog': ['First release', 'Game analysis', '30-game report', 'Import by username'],
-  '/legal/privacy': ['PawnHabit', 'support@pawnhabit.com', 'not uploaded'],
-  '/legal/terms': ['PawnHabit', 'support@pawnhabit.com', 'free'],
-  '/legal/refund': ['PawnHabit', 'support@pawnhabit.com', 'does not sell anything'],
+  '/legal/privacy': PRIVACY,
+  '/privacy': PRIVACY,
+  '/legal/terms': TERMS,
+  '/terms': TERMS,
+  '/legal/refund': REFUND,
+  '/refund': REFUND,
 }

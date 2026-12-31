@@ -25,14 +25,13 @@ export type ProjectFrontEnv = FrontEnv & {
 export function gateProjectRequest(
   request: Request,
   _env: ProjectFrontEnv,
-  { origin, redirects }: ProjectFrontConfig,
+  { origin }: ProjectFrontConfig,
 ): ProjectGateResult {
   const { hostname, pathname, search } = new URL(request.url)
   // www 一律 301 到主域：http 与 https 都一步到位，路径与参数不变
   if (origin && hostname === `www.${new URL(origin).hostname}`)
     return Response.redirect(`${origin}${pathname}${search}`, 301)
-  const target = redirects[pathname.toLowerCase().replace(/\/$/, '')]
-  return target ? Response.redirect(new URL(target + search, request.url), 301) : undefined
+  return undefined
 }
 
 /**

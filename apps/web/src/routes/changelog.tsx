@@ -43,7 +43,6 @@ function ChangelogPage() {
       <article lang={page.locale} className="mx-auto grid max-w-3xl gap-4 px-4 pt-12 pb-16 md:px-8">
         <PageBreadcrumb trail={page.links.breadcrumb} current={page.title} className="mb-2" />
         <h1 className="font-bold text-display tracking-tight">{page.title}</h1>
-        <p className="text-title">{page.description}</p>
         {page.updates.map((update) => (
           <section key={`${update.date} ${update.title}`} className="grid gap-3 pt-8">
             <h2 className="font-semibold text-heading">{update.title}</h2>

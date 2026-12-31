@@ -20,6 +20,9 @@ const publicPaths = [
   '/guides/',
   '/guides/$slug',
   '/changelog',
+  '/privacy',
+  '/terms',
+  '/refund',
 ]
 
 vi.mock('../../server/template-config.ts', async (original) => {
@@ -59,6 +62,9 @@ function mockRouteTree() {
       '/guides/',
       '/guides/$slug',
       '/changelog',
+      '/privacy',
+      '/terms',
+      '/refund',
     ]
     return {
       routeTree: root.addChildren(

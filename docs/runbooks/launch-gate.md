@@ -86,7 +86,7 @@
 |---|---|---|
 | 核心功能尽量免登录就能体验到结果 | 项目自己做 | 无痕窗口走一遍 |
 | 页面顶栏静态直出「登录」入口指向 `/login` | 模板已内置 | `curl -s https://<域名>/ \| grep -c 'href="/login"'` |
-| `/pricing` 直接返回 200；`/privacy`、`/terms`、`/refund` 一步 301 到法律页 | 本站已做 | 模板的法律页在 `/legal/privacy`、`/legal/terms`（另有 `/legal/refund`），本站的短地址由 `apps/web/src/front/config.project.ts` 跳到那里，不进站点地图。逐条核对：`for p in pricing privacy terms refund; do curl -sL -o /dev/null -w "$p %{http_code} %{num_redirects}\n" https://<域名>/$p; done`，`/pricing` 应为 200、0 次跳转，其余 200、1 次。`/pricing` 仅在计费开启或打开预告价格时存在。`pnpm check` 的 `check-legal-placeholders` 拦占位文字 |
+| `/pricing`、`/privacy`、`/terms` 直接返回 200（不接受跳转） | 部分内置 | 模板的法律页在 `/legal/privacy`、`/legal/terms`（另有 `/legal/refund`），没有根路径的 `/privacy`、`/terms`；本站的 `/privacy`、`/terms`、`/refund`（`apps/web/src/routes/` 下各一个文件）直出同一份内容，canonical 指向 `/legal/` 下的原地址，不进站点地图。逐条核对：`for p in pricing privacy terms; do curl -s -o /dev/null -w "$p %{http_code}\n" https://<域名>/$p; done`，每条都应是 200。`/pricing` 仅在计费开启或打开预告价格时存在。`pnpm check` 的 `check-legal-placeholders` 拦占位文字 |
 | 本站独立的 Google Cloud 项目与 OAuth 客户端，授权页只显示本站域名与隐私、条款链接，不借用其他站 | 项目自己做 | 步骤见 [第三方登记表](../third-party.md) |
 | 本业务线独立的 Stripe 账号；未登录点购买，登录后直达所选套餐收银台 | 项目自己做 | 模板定价页的购买入口目前只跳 `/app`，不带所选套餐；由项目通过登录的 `redirect` 参数保留所选套餐，并用测试卡验收「登录后直达收银台」，参见 Stripe 支付验收记录（模板维护资料；请为本项目建立相应记录） |
 | 事务邮件走 Cloudflare Email Sending，不占 Resend 免费域名名额，不走 newsletter | 部分内置 | 模板默认 `EMAIL_TRANSPORT=log`（只记录不发信）；jobs 设 `EMAIL_TRANSPORT=cloudflare` 与 `EMAIL_FROM` 并开通发件域名才生效；只适用于 Cloudflare Workers 部署，自托管（Node）不支持，设了会被配置校验拒绝（`packages/config/src/node-schema.ts`），自托管改用 `resend` 或 `smtp`，见[基础设施文档](../07-infrastructure.md)的邮件通道一节。验收：用真实邮箱收到验证邮件 |

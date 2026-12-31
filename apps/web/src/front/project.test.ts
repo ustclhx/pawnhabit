@@ -13,7 +13,7 @@ const gate = (url: string, config = source()) => {
   return result instanceof Response ? [result.status, result.headers.get('location')] : result
 }
 
-describe('短地址与 www', () => {
+describe('www 跳主域', () => {
   it.each([
     ['https://www.pawnhabit.com/', 'https://pawnhabit.com/'],
     ['http://www.pawnhabit.com/pricing?a=1&b=%2F', 'https://pawnhabit.com/pricing?a=1&b=%2F'],
@@ -22,24 +22,9 @@ describe('短地址与 www', () => {
     expect(gate(from)).toEqual([301, to])
   })
 
-  it.each([
-    ['/privacy', '/legal/privacy'],
-    ['/terms?utm_source=a', '/legal/terms?utm_source=a'],
-    ['/Refund/', '/legal/refund'],
-  ])('%s 301 到 %s', (from, to) => {
-    expect(gate(`https://pawnhabit.com${from}`)).toEqual([301, `https://pawnhabit.com${to}`])
-  })
-
-  it('其余地址不处理；没启用的语言前缀不跳，由主程序照旧返回 404', () => {
-    const single = source({ ...templateConfig.i18n, enabled: false })
-    for (const path of ['/', '/legal/privacy', '/privacy/x', '/zh/privacy', '/ja/terms'])
-      expect(gate(`https://pawnhabit.com${path}`, single), path).toBeUndefined()
-    const both = source({ ...templateConfig.i18n, enabled: true, locales: ['en', 'zh'] })
-    expect(gate('https://pawnhabit.com/zh/privacy', both)).toEqual([
-      301,
-      'https://pawnhabit.com/zh/legal/privacy',
-    ])
-    expect(gate('https://pawnhabit.com/ja/privacy', both)).toBeUndefined()
+  it('主域的地址不处理', () => {
+    for (const path of ['/', '/privacy', '/legal/privacy', '/zh/privacy'])
+      expect(gate(`https://pawnhabit.com${path}`), path).toBeUndefined()
   })
 })
 
@@ -103,6 +88,11 @@ describe('最终响应', () => {
       },
     ])
     expect(String(init?.body)).not.toContain('someone')
+  })
+
+  it('法律页的短地址也上报', () => {
+    for (const path of ['/privacy', '/terms', '/refund']) finalize(path)
+    expect(send).toHaveBeenCalledTimes(3)
   })
 
   it('没有令牌、没有站点、不是爬虫、不是读取，或地址不是登记的公开页时不发送', () => {

@@ -5,13 +5,6 @@ import { SITE_INDEXABLE } from '../features/seo/indexing.project.ts'
 import { PUBLIC_ROUTES } from '../server/accountless-routes.project.ts'
 import type { FrontConfigSource } from './config-source.ts'
 
-/** 访客与应用商店、授权页常直接输入的短地址，跳到现有的法律页 */
-const SHORT_PATHS = {
-  '/privacy': '/legal/privacy',
-  '/terms': '/legal/terms',
-  '/refund': '/legal/refund',
-} as const
-
 /**
  * 前置的部署配置不写 vars，钩子因此读不到站点标识、语言清单这类公开配置。`pnpm build` 打包前置时运行本函数，
  * 把返回值写进前置的代码，钩子从参数里取：`gateProjectRequest(request, env, config)`、`finalizeResponse(…, { config })`。
@@ -31,27 +24,17 @@ export function projectFrontConfig({ vars, config }: FrontConfigSource) {
   const served = enabled ? locales : [defaultLocale]
   const localized = (path: string) =>
     served.map((locale) => localePath(path, locale, defaultLocale))
-  const redirects = Object.fromEntries(
-    Object.entries(SHORT_PATHS).flatMap(([from, to]) => {
-      const targets = localized(to)
-      return localized(from).map((path, index) => [path.toLowerCase(), targets[index] ?? to])
-    }),
-  )
   return {
     indexable: SITE_INDEXABLE,
     /** 主域，取自主 Worker 的 APP_URL；www 跳到这里 */
     origin: vars.APP_URL ? new URL(vars.APP_URL).origin : null,
-    redirects,
     crawlers: {
       // 只在服务端上报，不看页面统计的开关（features.analytics）：开了它才会往页面里加脚本
       site: pvuvSite('plausible', vars),
       // 只报这些公开页面；接口与 IndexNow 密钥的地址不报
-      pages: [
-        ...PUBLIC_ROUTES.filter((path) => !path.startsWith('/api/') && path !== '/indexnow.txt')
-          .flatMap(localized)
-          .map((path) => path.toLowerCase()),
-        ...Object.keys(redirects),
-      ],
+      pages: PUBLIC_ROUTES.filter((path) => !path.startsWith('/api/') && path !== '/indexnow.txt')
+        .flatMap(localized)
+        .map((path) => path.toLowerCase()),
     },
   }
 }
