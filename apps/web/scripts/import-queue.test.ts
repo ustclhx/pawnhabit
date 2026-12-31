@@ -111,7 +111,12 @@ let line = 0
 async function load(
   index: number,
   username: string,
-  { ip = `198.51.100.${++visitor}`, source = 'lichess', holdMs = 20_000, workMs = holdMs } = {},
+  {
+    ip = `198.51.100.${++visitor}`,
+    source = 'lichess',
+    holdMs = 20_000,
+    workMs = holdMs,
+  }: { ip?: string; source?: string; holdMs?: number; workMs?: number } = {},
 ) {
   const query = new URLSearchParams({
     platform: source,
