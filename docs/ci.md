@@ -249,6 +249,6 @@
   - 每次发布在改动任何东西之前运行 `check-rollback.mjs`（带预发的项目，预发也一样）：只读查询数据库已应用的迁移，判断目标提交能不能配合。它不读健康接口（[生产发布 runbook](runbooks/production-neon.md)「回滚」）。
   - 推送标签时 GitHub 运行的是标签所指提交里的工作流。`check-release.mjs` 从 main 运行，发现那份 `deploy-production.yml` 与 main 不同就停下，`testing` 与 `hotfix` 都不能绕过；旧提交从 main 手动运行并填写标签。改了 `deploy-production.yml` 之后，之前的提交都要这样发布。
   - `deploy-production.yml` 手动运行时填标签：先在 main 的检出里解析成提交，之后核对与部署都用解析结果。
-- 不带账号的站（`auth.enabled: false`）没有数据库和 jobs，不走 `deploy-production.yml`，由维护者在本机运行 `scripts/deploy/manual-production.project.mjs`：同一套脚本、同一个先后，只少迁移与 jobs，同样只发 main 上 CI 成功的提交（[步骤](02-project-structure.md#7-不带账号和数据库的站)）。
+- 不带账号的站（`auth.enabled: false`）没有数据库和 jobs，不走 `deploy-production.yml`，由维护者在本机运行 `scripts/deploy/manual-production.project.mjs`：同一套脚本、同一个先后，只少迁移与 jobs，同样只发 main 上 CI 成功的提交，同一台机器同时只能有一次，只从这一台机器发（[步骤](02-project-structure.md#7-不带账号和数据库的站)）。
 - 自托管的镜像由 `selfhost-publish.yml` 手动发布：填完整的 40 位提交号，先验证它在 main 历史里、main 的 CI 已成功，再检出。
 - 合并后核对 main 的 CI 与部署、发布流水线的结论。

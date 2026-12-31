@@ -34,7 +34,7 @@
 - **THEN** 动态请求返回 5xx，日志只列出绑定名
 
 ### Requirement: 账号相关地址不存在
-账号关闭时，未列入公开清单的页面、接口与 server function MUST 返回 404，MUST NOT 返回 5xx、跳转到登录页或露出相关界面。
+账号关闭时，未列入公开清单的页面、接口与 server function MUST 返回 404 并带 `cache-control: no-store`，MUST NOT 返回 5xx、跳转到登录页或露出相关界面。
 
 #### Scenario: 打开登录页或后台
 - **WHEN** 访客打开 `/login`、`/app`、`/account` 或 `/admin`
