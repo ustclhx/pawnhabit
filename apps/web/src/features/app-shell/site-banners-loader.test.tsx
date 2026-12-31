@@ -6,7 +6,7 @@ import { reloadBlocked } from '../routing/chunk-reload.ts'
 import { IDLE_TIMEOUT_MS } from './after-idle.ts'
 import { ANNOUNCEMENT_POLL_INTERVAL_MS } from './announcement-banner.tsx'
 import { SiteBanners } from './site-banners.tsx'
-import { BANNERS_RETRY_MS, SiteBannersLoader } from './site-banners-loader.tsx'
+import { SiteBannersLoader } from './site-banners-loader.tsx'
 
 const api = vi.hoisted(() => ({
   getAnnouncement: vi.fn(),
@@ -76,37 +76,32 @@ it('两个读取都失败时什么也不显示', async () => {
   expect(container.textContent).toBe('')
 })
 
-it('脚本取不到时不刷新页面，隔一会儿再取，取到后照常显示', async () => {
-  const blocked: boolean[] = []
-  const flaky = vi.fn(async () => {
-    blocked.push(reloadBlocked(window))
-    if (flaky.mock.calls.length <= 2)
-      throw new TypeError('Failed to fetch dynamically imported module: /assets/site-banners.js')
-    return { SiteBanners }
-  })
-  const { container } = render(<SiteBannersLoader poll load={flaky} />)
+it('下载期间不挡其他分块的自动刷新', async () => {
+  const hanging = vi.fn(() => new Promise<undefined>(() => {}))
+  render(<SiteBannersLoader poll load={hanging} />)
   await advance(IDLE_TIMEOUT_MS)
-  expect(flaky).toHaveBeenCalledTimes(1)
-  expect(container.innerHTML).toBe('')
-  await advance(BANNERS_RETRY_MS[0])
-  expect(flaky).toHaveBeenCalledTimes(2)
-  await advance(BANNERS_RETRY_MS[1])
-  await advance(IDLE_TIMEOUT_MS)
-  expect(flaky).toHaveBeenCalledTimes(3)
-  expect(blocked).toEqual([true, true, true])
+  expect(hanging).toHaveBeenCalledTimes(1)
   expect(reloadBlocked(window)).toBe(false)
-  expect(screen.getAllByRole('status')).toHaveLength(2)
 })
 
-it('空闲前或重试等待中卸载，不再加载', async () => {
-  const failing = vi.fn(async () => Promise.reject(new Error('offline')))
-  render(<SiteBannersLoader poll load={failing} />).unmount()
-  await advance(IDLE_TIMEOUT_MS * 2)
-  expect(failing).not.toHaveBeenCalled()
-  const second = render(<SiteBannersLoader poll load={failing} />)
-  await advance(IDLE_TIMEOUT_MS)
-  expect(failing).toHaveBeenCalledTimes(1)
-  second.unmount()
+// 真实的刷新与恢复在构建产物上测：test/front/built.ts「横幅脚本取不到」
+it.each([
+  [
+    '取不到且不刷新（导入抛错）',
+    () => Promise.reject(new TypeError('Failed to fetch dynamically imported module: /a.js')),
+  ],
+  ['正在刷新页面（导入以 undefined 完成）', () => Promise.resolve(undefined)],
+])('%s：横幅不出现，没有报错，不再导入', async (_name, result) => {
+  const missing = vi.fn(result)
+  const { container } = render(<SiteBannersLoader poll load={missing} />)
   await advance(10 * 60_000)
-  expect(failing).toHaveBeenCalledTimes(1)
+  expect(missing).toHaveBeenCalledTimes(1)
+  expect(container.innerHTML).toBe('')
+  expect(api.getAnnouncement).not.toHaveBeenCalled()
+})
+
+it('空闲前卸载不再加载', async () => {
+  render(<SiteBannersLoader poll load={load} />).unmount()
+  await advance(IDLE_TIMEOUT_MS * 2)
+  expect(load).not.toHaveBeenCalled()
 })

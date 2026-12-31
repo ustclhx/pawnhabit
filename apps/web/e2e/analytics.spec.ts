@@ -40,7 +40,11 @@ test('默认公开页面 head 不加载 PostHog 或 Cloudflare beacon，保留�
 })
 
 test('首触 Cookie 只写一次，注册后绑定到用户，账号归因可查', async ({ page, context }) => {
-  test.skip(!templateConfig.features.analytics, 'features.analytics 已关闭，不写首触 Cookie')
+  // 本站根布局（routes/__root.tsx）不挂统计组件：只打开开关本用例会失败，须先在根布局接回
+  test.skip(
+    !templateConfig.features.analytics,
+    'features.analytics 已关闭且根布局没有接统计组件，不写首触 Cookie',
+  )
   const sql = fixtureDb()
   const email = `attribution-${randomUUID()}@example.com`
   try {

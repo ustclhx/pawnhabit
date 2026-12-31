@@ -6,7 +6,7 @@ import { ANNOUNCEMENT_SAVED_EVENT } from './announcement-events.ts'
 export const ANNOUNCEMENT_POLL_INTERVAL_MS = 60_000
 
 /**
- * 站点公告横幅，挂在根布局，所有页面都会渲染。标签页隐藏时暂停轮询、回到前台立即读取一次：
+ * 站点公告横幅，由全站横幅（site-banners.tsx）带到所有页面，水合后空闲时才挂载。标签页隐藏时暂停轮询、回到前台立即读取一次：
  * 轮询间隔与设置 KV 缓存 TTL 同为 60 秒，几乎每次都会穿透到数据库，遗忘在后台的标签页
  * 会让 Neon 永远无法缩容到零（见 production-neon §4 成本基线）。
  * 后台页面（poll=false）不定时读取，后台概况静置时不发请求（admin-charts-console 空数据与出错一节）；
@@ -16,12 +16,12 @@ export function AnnouncementBanner({
   initial,
   poll = true,
 }: {
-  /** null：服务端在冷库截止时间内没读到（settings-announcement.functions.ts），水合后补读一次 */
+  /** 挂载时已有的公告；null：还没读过（根布局不读公告，本站始终是 null），挂载后自己读一次 */
   initial: string | null
   poll?: boolean
 }) {
   const [announcement, setAnnouncement] = useState(initial ?? '')
-  // 根加载结果变了才覆盖；切换轮询不把已读到的新内容重置回打开时的值
+  // initial 变了才覆盖；切换轮询不把已读到的新内容重置回打开时的值
   /** 最近一次读取或保存的序号：只认最新的，晚到的旧读取结果丢弃 */
   const latest = useRef(0)
   useEffect(() => {
@@ -68,7 +68,7 @@ export function AnnouncementBanner({
           // 服务端已记录读取失败；保留当前内容，下次时机再读取。
         })
     }
-    // 首次挂载用根加载给的内容；之后进出后台（poll 变化）时读一次
+    // 首次挂载的内容由上面的 initial 或补读给出；之后进出后台（poll 变化）时读一次
     if (lastPoll.current !== poll) refresh()
     lastPoll.current = poll
     const start = () => {

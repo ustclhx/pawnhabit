@@ -38,6 +38,13 @@ async function newUser(page: Page) {
 const shell = (page: Page) => page.locator('[data-slot="sidebar"]')
 const nav = (page: Page) => page.getByRole('navigation', { name: message('app_shell_nav_label') })
 
+/** 关闭计费：没有升级入口（展开的卡片、收起的图标），也没有任何去账单页的链接 */
+async function expectNoUpgrade(page: Page) {
+  for (const key of ['app_shell_upgrade_cta', 'app_shell_upgrade_title'])
+    await expect(page.getByText(message(key), { exact: true })).toHaveCount(0)
+  await expect(page.locator('a[href$="/billing"]')).toHaveCount(0)
+}
+
 async function noHorizontalScroll(page: Page) {
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -79,6 +86,7 @@ test.describe('sidebar 布局', () => {
     // 底部升级与账户入口
     if (templateConfig.billing.enabled)
       await expect(page.getByRole('link', { name: 'View plans' })).toBeVisible()
+    else await expectNoUpgrade(page)
     await expect(
       page.getByRole('button', {
         name: message('app_shell_account_menu').replace('{name}', 'Shell Tester'),
@@ -116,7 +124,7 @@ test.describe('sidebar 布局', () => {
     if (templateConfig.billing.enabled) {
       await expect(page.getByRole('link', { name: 'Upgrade your plan' })).toBeVisible()
       await expect(page.getByRole('link', { name: 'View plans' })).toBeHidden()
-    }
+    } else await expectNoUpgrade(page)
 
     // 服务端首屏即按 cookie 输出收起状态（不依赖客户端修正）
     const html = await (await page.request.get(home)).text()
@@ -188,6 +196,13 @@ test.describe('sidebar 布局', () => {
       await expect(page.locator('[data-slot="sidebar-inset"]')).toBeVisible()
       await noHorizontalScroll(page)
     }
+    // 关闭的功能直接打开地址也是 404
+    for (const [path, enabled] of [
+      ['/usage', templateConfig.credits.enabled],
+      ['/billing', templateConfig.billing.enabled],
+      ['/chat', templateConfig.ai.text.enabled],
+    ] as const)
+      if (!enabled) expect((await page.goto(`${base}${path}`))?.status(), path).toBe(404)
   })
 
   // shellTitle: 'mobile'（设计稿 agents/ListMobile.dc.html）：手机宽度标题在顶部条，桌面由正文页头承担；

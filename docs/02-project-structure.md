@@ -106,7 +106,7 @@ pawnhabit/
 前置没有数据库、会话与主 Worker 的密钥，静态页不受主 Worker 配置错误影响（`public-site-availability`）。插件的 `worker.fetch` 在主 Worker 里，
 静态页命中时不会执行，不能承担这类规则。Node 自托管没有前置，也不经过这两个钩子。
 旧文件 `apps/web/src/server/project-gate.ts` 与 `staticFirst` 已取消；旧文件还在时 `pnpm build` 会停下并写明怎么迁移（`apps/web/scripts/old-project-gate.ts`）。
-构建后在本机看访客看到的站点：`pnpm --filter @pawnhabit/web preview:front`；`pnpm --filter @pawnhabit/web test:front` 在构建产物上测前置与主 Worker（需要 Docker，数据库、密钥与模型都是临时的，不连外部服务）。
+构建后在本机看访客看到的站点：`pnpm --filter @pawnhabit/web preview:front`；`pnpm --filter @pawnhabit/web test:front` 在构建产物上测前置与主 Worker（需要 Docker 与 Playwright 的 Chromium，数据库、密钥与模型都是临时的，不连外部服务）。
 
 **服务端函数守卫** `apps/web/src/server/server-fn-guard.ts`：`start.ts` 的最后一个请求中间件，只处理框架判定为
 server function 的请求（`handlerType === 'serverFn'`），Cloudflare 与 Node 入口行为一致。不带框架头 `x-tsr-serverFn: true`

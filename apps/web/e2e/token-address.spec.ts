@@ -15,7 +15,10 @@ const SHARE = `/s/sample/${TOKEN}`
 const RESET = `/reset-password?token=${TOKEN}`
 const NESTED = `/login?redirect=${encodeURIComponent(`/accept-invitation?id=${TOKEN}`)}`
 const SENT = 'e2e-beacon-sent'
-/** 关闭统计的项目：填了三家的配置也不加载任何统计脚本、不上报；地址、来源、文档与表单的断言照常跑 */
+/**
+ * 关闭统计的项目：填了三家的配置也不加载任何统计脚本、不上报；地址、来源、文档与表单的断言照常跑。
+ * 本站根布局（routes/__root.tsx）不挂统计组件：只打开 features.analytics 时下面「统计开着」的断言会失败，须先在根布局接回。
+ */
 const analytics = Boolean(templateConfig.features.analytics)
 
 // 与 beacon.min.js 2026.10.1 的入口相同：配置从自己的标签读回、写进全局变量，启动与每次上报前都再读全局变量
@@ -270,11 +273,17 @@ for (const [name, address] of [
     context,
   }) => {
     const { script, clarity, all } = await setup(page)
-    const serverFns: (string | undefined)[] = []
+    // 开发服务器的函数编号是 base64url 的 {file, export}，按接口名分别记，别的接口顶替不了
+    const serverFns: { name: string; referer: string | undefined }[] = []
     page.on('request', async (request) => {
-      if (request.url().includes('/_serverFn/'))
-        serverFns.push((await request.allHeaders()).referer)
+      const id = new URL(request.url()).pathname.split('/_serverFn/')[1]
+      if (id === undefined) return
+      serverFns.push({
+        name: Buffer.from(id, 'base64url').toString(),
+        referer: (await request.allHeaders()).referer,
+      })
     })
+    const calls = (name: string) => serverFns.filter((call) => call.name.includes(name)).length
     const response = await page.goto(address)
     expect(response?.headers()['referrer-policy']).toBe('strict-origin')
     const html = await response?.text()
@@ -287,17 +296,19 @@ for (const [name, address] of [
       expect(touch).not.toContain(TOKEN)
     } else expect(touch).toBeUndefined()
 
-    // 全站横幅水合后空闲时读公告与代登录状态：从带令牌的页面发出，来源也不带令牌。等两笔都发完再离开
-    await expect.poll(() => serverFns.length, { timeout: 20_000 }).toBeGreaterThanOrEqual(2)
-    for (const referer of serverFns) expect(referer).not.toContain(TOKEN)
+    // 全站横幅水合后空闲时读公告与代登录状态：从带令牌的页面发出，来源也不带令牌。等两个接口都发出过再离开；
+    // 不限定次数：开发模式的 React 严格模式会把公告的首次读取执行两遍
+    for (const name of ['getAnnouncement', 'getImpersonation'])
+      await expect.poll(() => calls(name), { message: name, timeout: 20_000 }).toBeGreaterThan(0)
+    for (const { referer } of serverFns) expect(referer).not.toContain(TOKEN)
 
     // 站内跳走：这份文档不补脚本；服务端函数仍带完整来源，语言判断不受影响
     serverFns.length = 0
     await navigateToPricing(page)
     // 定价页自己不一定读数据（只公开预告价格时）；回到前台会重读公告
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-    await expect.poll(() => serverFns.length).toBeGreaterThan(0)
-    for (const referer of serverFns) {
+    await expect.poll(() => calls('getAnnouncement')).toBeGreaterThan(0)
+    for (const { referer } of serverFns) {
       expect(new URL(referer ?? '').pathname).not.toBe('/')
       expect(referer).not.toContain(TOKEN)
     }

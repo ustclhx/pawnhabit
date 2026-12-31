@@ -387,11 +387,25 @@ test('指标读取失败时只有指标区块报错，可重试；侧栏与公�
   await expect(
     page.getByRole('heading', { name: adminMessage('admin_dashboard_metrics_error') }),
   ).toBeVisible()
-  // 待处理列表的核心项只有退款，关闭计费又没有插件登记待处理项时整块不出现
+  // 待处理列表按服务端实际给出的登记项显示（核心的退款随计费，其余由插件登记），一项都没有时整块不出现
+  const registered = await page.evaluate(() => {
+    const { state } = (
+      window as unknown as {
+        __TSR_ROUTER__: {
+          state: { matches: { routeId: string; loaderData?: { pending?: { label: string }[] } }[] }
+        }
+      }
+    ).__TSR_ROUTER__
+    return state.matches
+      .find((match) => match.routeId === '/admin/')
+      ?.loaderData?.pending?.map((item) => item.label)
+  })
+  if (!registered) throw new Error('概况没有读到待处理登记项')
   if (templateConfig.billing.enabled)
-    await expect(
-      page.getByRole('list', { name: adminMessage('admin_dashboard_pending') }),
-    ).toBeVisible()
+    expect(registered).toContain(adminMessage('admin_pending_refunds'))
+  const pending = page.getByRole('list', { name: adminMessage('admin_dashboard_pending') })
+  await expect(pending).toHaveCount(registered.length > 0 ? 1 : 0)
+  for (const label of registered) await expect(pending.getByText(label)).toBeVisible()
   await expect(page.getByRole('navigation').first()).toBeVisible()
   expect((await page.request.get('/')).status()).toBe(200)
   fail = false
