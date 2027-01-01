@@ -6,10 +6,11 @@ vi.mock('../../paraglide/runtime.js', () => ({ getLocale: () => 'en' }))
 import { templateConfig } from '../../server/template-config.ts'
 import { analyticsHeadScripts } from './head.ts'
 import { loadPvuv, PVUV_CONFIG_ID, PVUV_EXCLUDE, pvuvHeadScript } from './pvuv.ts'
+import { pvuvRewrite } from './pvuv-loader.ts'
 import { resetPvuvTransportGuardForTest } from './pvuv-transport.ts'
-import { startPvuv, trackEvent } from './track.ts'
+import { ensureFirstTouch, startPvuv, trackEvent } from './track.ts'
 
-// 本站关闭了统计：这些用例核对的是开启后的行为
+// 本站只开 pvuv：下面多数用例核对的是与漏斗工具并用时的行为
 Object.assign(templateConfig, { features: { ...templateConfig.features, analytics: true } })
 
 type Element = {
@@ -406,6 +407,63 @@ describe('startPvuv', () => {
     elements = []
     await startPvuv('/')
     expect(inserted()).toEqual([])
+  })
+})
+
+describe('只开 pvuv（features.analytics 为 pvuv）', () => {
+  const { features } = templateConfig
+  const use = (analytics: 'pvuv' | 'plausible') =>
+    Object.assign(templateConfig, { features: { ...features, analytics } })
+  afterEach(() => Object.assign(templateConfig, { features }))
+
+  it('f.js 对所有访客都不用 Cookie；与漏斗工具并用时保持 f.js 的默认做法', async () => {
+    render('/', single)
+    use('pvuv')
+    await startPvuv('/')
+    expect(inserted()).toHaveLength(1)
+    expect(inserted()[0]?.attrs['data-cookieless']).toBe('always')
+
+    elements = []
+    render('/', single)
+    use('plausible')
+    await startPvuv('/')
+    expect(inserted()).toHaveLength(1)
+    expect(inserted()[0]?.attrs).not.toHaveProperty('data-cookieless')
+  })
+
+  it('不写首触 Cookie，不转发产品事件，也不给 Plausible 排队', async () => {
+    render('/', single)
+    use('pvuv')
+    await startPvuv('/')
+    ensureFirstTouch()
+    trackEvent('page_view')
+    trackEvent('paywall_view')
+    expect(document.cookie).toBe('')
+    expect(queue()).toEqual([])
+    expect(browser.plausible).toBeUndefined()
+  })
+
+  it('上报里没有按钮文字和报错原文，次数照常保留', () => {
+    const event = {
+      s: 'site_single',
+      e: 'page_leave',
+      u: 'https://a.example/chess-review?username=Zqxplayer',
+      er: 1,
+      p: {
+        err: [{ m: 'bad PGN near Zqxplayer', n: 1 }],
+        ck: [{ s: 'button|Zqxplayer vs Other', n: 2 }],
+        mm: [1, 2],
+      },
+    }
+    const config = JSON.parse(pvuvHeadScript('/', single)[0]?.children ?? '')
+    const body = pvuvRewrite(JSON.stringify(event), config)
+    expect(JSON.parse(body ?? '')).toEqual({
+      s: 'site_single',
+      e: 'page_leave',
+      u: 'https://a.example/chess-review',
+      er: 1,
+      p: { mm: [1, 2] },
+    })
   })
 })
 

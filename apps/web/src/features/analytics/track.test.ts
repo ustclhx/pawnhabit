@@ -8,7 +8,7 @@ vi.mock('./clarity-gate.ts', () => ({ installClarityGate: vi.fn() }))
 import { templateConfig } from '../../server/template-config.ts'
 import { ensureFirstTouch, startClarity, trackEvent } from './track.ts'
 
-// 本站关闭了统计：这些用例核对的是开启后的行为
+// 本站只开 pvuv 页面统计：这些用例核对的是选了漏斗工具时的行为
 Object.assign(templateConfig, { features: { ...templateConfig.features, analytics: true } })
 
 type Queued = ((...args: unknown[]) => void) & { q?: unknown[][] }
@@ -129,18 +129,21 @@ describe('trackEvent', () => {
     expect(cookie).toBe('')
   })
 
-  it('模板关闭分析时不上报也不写 Cookie', () => {
-    const { features } = templateConfig
-    Object.assign(templateConfig, { features: { ...features, analytics: false } })
-    try {
-      trackEvent('page_view')
-      ensureFirstTouch()
-      expect(queue()).toEqual([])
-      expect(cookie).toBe('')
-    } finally {
-      Object.assign(templateConfig, { features })
-    }
-  })
+  it.each([false, 'pvuv'] as const)(
+    'features.analytics 为 %s 时不上报也不写 Cookie',
+    (analytics) => {
+      const { features } = templateConfig
+      Object.assign(templateConfig, { features: { ...features, analytics } })
+      try {
+        trackEvent('page_view')
+        ensureFirstTouch()
+        expect(queue()).toEqual([])
+        expect(cookie).toBe('')
+      } finally {
+        Object.assign(templateConfig, { features })
+      }
+    },
+  )
 })
 
 describe('trackEvent 多站', () => {

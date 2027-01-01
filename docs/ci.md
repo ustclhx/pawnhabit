@@ -164,7 +164,7 @@
 | --- | --- | --- | --- |
 | `playwright.config.ts`（默认，离线） | 否 | `e2e-full` 全量（分 3 片并行）；`e2e-multi-tenant` 开启多空间后跑 workspace、app-shell、account-switch（两者定义在可复用的 `e2e-full.yml`、`e2e-multi-tenant.yml`） | `production` project 在 `deploy-production`（`v*` tag）；带预发的仓库另有 `staging` project 在 `deploy-staging` |
 | `playwright.smoke.config.ts` | `e2e-smoke`（只在合并前整套检查与 main 全量） | 否 | — |
-| `playwright.accountless.config.ts` | `e2e-smoke` 的一步；本站带账号时跳过 | 否 | 改根布局、公开页的数据读取或 404 页时本地先跑 |
+| `playwright.accountless.config.ts`（不带账号的公开页，含只开 pvuv 的 `pvuv-cookieless.spec.ts`） | `e2e-smoke` 的一步；本站带账号时跳过 | 否 | 改根布局、公开页的数据读取、404 页或 pvuv 接入时本地先跑 |
 | `playwright.subject-chat.config.ts` | 否 | `e2e-full` 中 other configs job 的一步 | — |
 | `playwright.disconnect.config.ts` | 否 | `e2e-full` 中 other configs job 的一步 | 改对话流式输出、断连或 hold 回收时本地先跑 |
 | `playwright.agents.config.ts` | 否 | `e2e-full` 中 other configs job 的一步；插件解析结果中没有 agents 时跳过 | 改 agents 插件或升级其 SDK 时本地先跑 |

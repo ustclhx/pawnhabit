@@ -94,7 +94,8 @@ export default defineTemplateConfig({
   },
   plugins: {},
   features: {
-    analytics: false,
+    // 只开 pvuv 页面统计：不用 Cookie，不记首触来源，不发产品事件（docs/analytics.md §8）
+    analytics: 'pvuv',
     publicApi: false,
     blog: false,
     docs: false,
@@ -102,5 +103,10 @@ export default defineTemplateConfig({
     newsletter: false,
     guides: false,
   },
-  analytics: { plausibleDomain: '', plausibleHost: '', plausibleSites: '' },
+  analytics: {
+    plausibleDomain: '',
+    plausibleHost: '',
+    plausibleSites: '',
+    pvuvSites: 'pawnhabit.com=x72RADX2',
+  },
 })

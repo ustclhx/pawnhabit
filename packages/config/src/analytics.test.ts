@@ -61,7 +61,8 @@ describe('plausibleSite 多站映射', () => {
     expect(
       plausibleSite('plausible', { ...env, PLAUSIBLE_DOMAIN: 'acme', PLAUSIBLE_SITES: 'bad' }),
     ).toBeNull()
-    expect(plausibleSite('posthog', { ...env, PLAUSIBLE_SITES: 'a.example=a' })).toBeNull()
+    for (const analytics of ['posthog', 'pvuv'] as const)
+      expect(plausibleSite(analytics, { ...env, PLAUSIBLE_SITES: 'a.example=a' })).toBeNull()
     expect(plausibleSite('plausible', { PLAUSIBLE_SITES: 'a.example=a' })).toBeNull()
   })
 })
@@ -75,7 +76,7 @@ describe('pvuvSite（add-growth-autoprovision 决策 7）', () => {
   })
 
   it('单站：与产品漏斗工具的选择无关', () => {
-    for (const analytics of ['plausible', 'posthog'] as const)
+    for (const analytics of ['plausible', 'posthog', 'pvuv'] as const)
       expect(pvuvSite(analytics, { PVUV_SITE: ' site_a ' })).toEqual({
         fallback: 'site_a',
         sites: {},

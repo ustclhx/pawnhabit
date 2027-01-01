@@ -16,10 +16,10 @@ const RESET = `/reset-password?token=${TOKEN}`
 const NESTED = `/login?redirect=${encodeURIComponent(`/accept-invitation?id=${TOKEN}`)}`
 const SENT = 'e2e-beacon-sent'
 /**
- * 关闭统计的项目：填了三家的配置也不加载任何统计脚本、不上报；地址、来源、文档与表单的断言照常跑。
- * 本站根布局（routes/__root.tsx）不挂统计组件：只打开 features.analytics 时下面「统计开着」的断言会失败，须先在根布局接回。
+ * 没有漏斗工具的项目（关闭统计，或只开 pvuv）：填了三家的配置也不加载任何统计脚本、不上报；地址、来源、文档与表单的断言照常跑。
+ * 本站根布局（routes/__root.tsx）只挂 pvuv：换成漏斗工具时下面「统计开着」的断言会失败，须先在根布局改挂 ProductAnalytics。
  */
-const analytics = Boolean(templateConfig.features.analytics)
+const analytics = ['plausible', 'posthog'].includes(String(templateConfig.features.analytics))
 
 // 与 beacon.min.js 2026.10.1 的入口相同：配置从自己的标签读回、写进全局变量，启动与每次上报前都再读全局变量
 const BEACON = `(() => {

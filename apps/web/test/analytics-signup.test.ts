@@ -7,7 +7,7 @@ import { createSignUpRecorder } from '../src/features/analytics/server.ts'
 import { templateConfig } from '../src/server/template-config.ts'
 import { createAdminTestDb } from './admin-test-resources.ts'
 
-// 本站关闭了统计：这些用例核对的是开启后的行为
+// 本站只开 pvuv 页面统计：这些用例核对的是选了漏斗工具时的行为
 Object.assign(templateConfig, { features: { ...templateConfig.features, analytics: true } })
 
 // add-plausible-multi-site 3.2：注册域名写入真实表结构，并随 sign_up 消息传给 jobs。

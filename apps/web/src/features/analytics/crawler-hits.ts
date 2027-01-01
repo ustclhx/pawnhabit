@@ -4,8 +4,8 @@ import { type PvuvSite, resolvePlausibleSite } from '@pawnhabit/config/analytics
  * 服务端爬虫上报（https://api.pvuv.ai/docs/crawler-sync.md ，2026-12-31 核对）：浏览器统计看不到不执行脚本的爬虫，
  * 由前置（front/project.ts）在响应之后把抓取报给 pvuv，由它按爬虫官方 IP 段核验。
  *
- * 现在没有开启：没有令牌或没有配置站点时什么都不做。开启前提：隐私政策（content/legal 的 privacy，各语言）
- * 要在同一次发布里说明把爬虫的 IP、浏览器标识与访问地址发给 pvuv。做法见 docs/analytics.md §8「服务端爬虫上报」。
+ * 站点已配置，前置录入令牌（PVUV_INGEST_TOKEN）后生效；没有令牌时什么都不做。外发的字段要与隐私政策
+ * （content/legal 的 privacy，各语言）一致，增减时一起改。做法见 docs/analytics.md §8「服务端爬虫上报」。
  *
  * 模块要保持轻量，每个页面都会加载它；页面清单与站点在构建时算好（front/config.project.ts）。
  */

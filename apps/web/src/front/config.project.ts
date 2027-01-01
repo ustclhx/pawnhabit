@@ -27,7 +27,7 @@ export function projectFrontConfig({ vars, config, prerendered }: FrontConfigSou
     /** 主域，取自主 Worker 的 APP_URL；www 跳到这里 */
     origin: vars.APP_URL ? new URL(vars.APP_URL).origin : null,
     crawlers: {
-      // 只在服务端上报，不看页面统计的开关（features.analytics）：开了它才会往页面里加脚本
+      // 只在服务端上报，与页面统计的开关（features.analytics）无关：关掉页面统计，爬虫上报照旧
       site: pvuvSite('plausible', vars),
       pages: crawledPages(config, prerendered),
     },

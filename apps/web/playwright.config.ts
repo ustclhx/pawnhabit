@@ -44,6 +44,7 @@ export default defineConfig({
     '**/agents-access.spec.ts',
     // 测不带账号的站，由 playwright.accountless.config.ts 运行
     '**/accountless.spec.ts',
+    '**/pvuv-cookieless.spec.ts',
     // 需要填了 Cloudflare 统计令牌的 dev 服务器，由 playwright.token-address.config.ts 运行
     '**/token-address.spec.ts',
     // 触屏验收截图只按需运行，由 playwright.touch-targets.config.ts 运行。

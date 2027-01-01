@@ -116,11 +116,15 @@
 - **THEN** 任何访问域名的页面都上报到 `acme`，行为与引入映射前一致
 
 ### Requirement: 分析工具单选
-模板配置 SHALL 用单一开关选择产品分析工具，取值为 `plausible`、`posthog` 或关闭，默认 `plausible`。关闭后 MUST NOT 写归因 Cookie、记录归因或上报事件。
+模板配置 SHALL 用单一开关选择产品分析工具，取值为 `plausible`、`posthog`、`pvuv` 或关闭，默认 `plausible`。关闭后 MUST NOT 写归因 Cookie、记录归因或上报事件。取 `pvuv` 时只有 pvuv 页面统计：对所有访客 MUST NOT 写 Cookie 或本机存储，MUST NOT 记录归因或上报产品事件。
 
 #### Scenario: 长期词站关闭
 - **WHEN** `features.analytics` 为 `false`
 - **THEN** 不注入脚本、不写 Cookie、不上报事件
+
+#### Scenario: 只开 pvuv
+- **WHEN** `features.analytics` 为 `pvuv`，访客打开公开页并在站内跳转
+- **THEN** pvuv 脚本只加载一次，以不用 Cookie 的方式逐页计数，没有首触 Cookie，也没有其他统计的请求
 
 ### Requirement: 可选热力图默认关闭
 Clarity SHALL 仅在配置项目 ID 后加载，默认关闭，且 MUST 只在公开页面加载，遵守 DNT 与 GPC，MUST NOT 作为转化事件来源。

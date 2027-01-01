@@ -48,12 +48,44 @@ Our hosting provider, Cloudflare, handles every request to this site. It process
 your IP address, browser type, and the address requested. If you get games by username, that address
 includes the username. This data is used to deliver the site, keep it secure, and fix problems.
 
-The analysis tools do not use advertising or analytics cookies, and we do not sell personal data.
+We do not use advertising or analytics cookies, and we do not sell personal data.
+
+## Website analytics
+
+We use pvuv.ai, an outside analytics service, to see how people find and use this site. It counts visits
+without setting cookies or storing data in your browser. As you browse the site, your browser sends
+pvuv.ai:
+
+- The page address, with everything after the "?" removed except "utm_" campaign tags (such as
+  utm_source).
+- The previous page you viewed here. If you came from another website, or click a link to one, only its
+  domain is sent, not the full address.
+- Your browser language, screen size, and browser and device type.
+- How fast the page loaded, how long you stayed, how far you scrolled, and counts of clicks and page
+  errors (numbers only, no text).
+- Whether you started or submitted a form, downloaded a file, or moved your mouse off the top of the page.
+- A summary of mouse movement and checks for automated browsers, used to tell people from bots.
+- A random ID that lasts only until you close or reload the page.
+
+Like any service your browser contacts, pvuv.ai also receives your IP address. Its reports show us your
+approximate location, such as your country. According to pvuv.ai's documentation, it recognizes visits
+with an ID that changes every day.
+
+This data does not include the usernames you enter, your PGNs, your positions, or anything else you type.
+
+If your browser sends a Do Not Track or Global Privacy Control signal, we do not load pvuv.ai analytics.
+
+### Search engine and AI crawlers
+
+When a visitor identifies itself as a search engine or AI crawler, our server sends pvuv.ai the page
+address, time, response status, software identifier (user agent), IP address, and the network it came
+from. This lets pvuv.ai check whether the crawler is genuine. According to pvuv.ai's documentation, it
+uses the IP address only for that one-time check and does not store it.
 
 ## Changes
 
-If we add accounts, payments, or analytics, we will update this page before they start, along with the
-date at the top.
+If we add accounts or payments, or start collecting other types of analytics data, we will update this
+page and the date at the top before those changes take effect.
 
 ## Contact
 

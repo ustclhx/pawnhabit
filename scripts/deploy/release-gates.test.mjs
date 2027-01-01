@@ -690,14 +690,15 @@ test('gate expectations for pvuv follow the env vars and turn off only with anal
   const on = ['site_fb', 'own.example=site_own']
   assert.deepEqual(await expected("features: { analytics: 'plausible' }"), on)
   assert.deepEqual(await expected("features: { analytics: 'posthog' }"), on)
+  assert.deepEqual(await expected("features: { analytics: 'pvuv' }"), on)
   assert.deepEqual(await expected('features: { blog: true }'), on)
   assert.deepEqual(await expected('features: { analytics: false }'), ['', ''])
-  // 本仓库自己的配置：实际存在的环境（不带预发的项目只有 production）都为空值
+  // 本仓库自己的配置：实际存在的环境（不带预发的项目只有 production）只按域名映射，不留兜底
   const own = parseJsonc(
     await readFile(new URL('../../apps/web/wrangler.jsonc', import.meta.url), 'utf8'),
   )
   for (const environment of ['staging', 'production'].filter((name) => own.env?.[name])) {
     const { pvuvSite, pvuvSites } = expectedFromWrangler(environment)
-    assert.deepEqual([pvuvSite, pvuvSites], ['', ''])
+    assert.deepEqual([pvuvSite, pvuvSites], ['', 'pawnhabit.com=x72RADX2'])
   }
 })

@@ -44,7 +44,8 @@ function trackingAllowed(): boolean {
 
 function providerAllowed(): boolean {
   const { analytics } = templateConfig.features
-  if (analytics === false) return false
+  // 只开 pvuv 时不写首触 Cookie，也没有接收产品事件的工具；页面统计由 startPvuv 单独启动
+  if (analytics === false || analytics === 'pvuv') return false
   return analytics === 'posthog' ? mayCapture(templateConfig) : true
 }
 

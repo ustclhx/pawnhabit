@@ -12,7 +12,9 @@
 | GSC / Bing | 收录与查询词 |
 | Sentry | 错误与性能，不被 Plausible 替代 |
 
-`features.analytics` 选择产品漏斗工具（`'plausible' | 'posthog' | false`）。pvuv 和 Cloudflare Web Analytics 可作为附加的流量统计。
+`features.analytics` 选择产品漏斗工具（`'plausible' | 'posthog' | 'pvuv' | false`）。pvuv 和 Cloudflare Web Analytics 可作为附加的流量统计；`'pvuv'` 表示没有漏斗工具、只开 pvuv 页面统计（[§8](#8-pvuv-页面统计)）。
+
+本站用 `'pvuv'`：没有 Plausible、PostHog、Clarity 与 Cloudflare Web Analytics，不写首触 Cookie，第 2–7 节里与它们有关的内容不适用。
 
 ## 2. 事件字典
 
@@ -76,7 +78,7 @@
 2. 注册时，服务端读取并校验 Cookie，写入 `user_attribution`，之后不再更新。
 3. 付款归因到空间所有者：个人空间即付款人，团队空间由最早的所有者代表。
 
-设置了 DNT 或 GPC 的访客不写 Cookie、不上报事件，注册时服务端同样检查 `DNT` / `Sec-GPC` 请求头。`features.analytics=false` 时同样关闭。隐私政策模板已说明这个 Cookie；面向欧盟等要求事先同意的地区上线前，请确认是否需要同意流程。
+设置了 DNT 或 GPC 的访客不写 Cookie、不上报事件，注册时服务端同样检查 `DNT` / `Sec-GPC` 请求头。`features.analytics` 为 `false` 或 `'pvuv'` 时同样关闭。隐私政策模板已说明这个 Cookie；面向欧盟等要求事先同意的地区上线前，请确认是否需要同意流程。
 
 **GEO 流量必须带 UTM**：AI 助手常常不传 referrer，发布到这些渠道的链接统一带 `utm_source=chatgpt`（或对应渠道名）与 `utm_medium=geo`。来源优先取 `utm_source`，其次是外站主机名，最后是 `direct`。
 
@@ -165,6 +167,7 @@ SSH 或 RPC 不可用时，按以下步骤在 Plausible 实例后台手工开通
 |---|---|
 | 新词站（默认） | `features.analytics: 'plausible'`，生成时默认 `--analytics plausible` |
 | 长期词站（可关） | `features.analytics: false`，或生成时 `--analytics off`；改配置后需重新部署 |
+| 只看访问量、不用 Cookie（本站） | `features.analytics: 'pvuv'`，再配置 `PVUV_SITES`（§8） |
 
 ## 5. 串扰门禁
 
@@ -200,7 +203,23 @@ PostHog、Clarity 与 Cloudflare Web Analytics 没在 `template.config.ts` 启�
 
 ## 8. pvuv 页面统计
 
-pvuv 默认关闭。在 web 的对应环境配置下列公开值，Cloudflare 写在 `apps/web/wrangler.jsonc` 的 `vars`，自托管写在 `.env`。自托管的预渲染页面在构建时取 `template.config.ts` 的 `analytics.pvuvSite` 和 `analytics.pvuvSites`。这些变量仅用于 web。
+pvuv 没有配置站点时不启用。本站已启用：`PVUV_SITES` 为 `pawnhabit.com=x72RADX2`，没有 `PVUV_SITE` 兜底，预览地址与本地开发不计数。
+
+### 只开 pvuv（`features.analytics: 'pvuv'`）
+
+- 根布局只挂 `PvuvAnalytics`（`features/analytics/analytics.tsx`）和 pvuv 的头部配置，不挂 `ProductAnalytics` 与 `analyticsHeadScripts`；由 `features/routing/root-head-scripts.test.ts` 守着。
+- `f.js` 带 `data-cookieless="always"`：每个地区的访客都不写 Cookie、localStorage、sessionStorage，也不改访客的地址，跨天回访算新访客。[官方说明 §1b](https://api.pvuv.ai/docs/tracking.md)（2027-01-01 核对，并通读同日的 `f.js`）。例外只有访客自己在地址后加 `#pvuv-ignore`：`f.js` 会在本机记下「不统计我」。
+- 首触 Cookie、注册归因、`trackEvent` 的产品事件与服务端事件都关闭；只有 `f.js` 自己收集的页面数据。
+- 外发内容与隐私政策（`content/legal/<语言>/privacy.mdx`）「访问统计」一节一致，增减时一起改。
+
+### 上报里不带用户输入
+
+`f.js` 不读输入框的内容，但有两个字段取自页面文字：点击摘要 `p.ck`（按钮或链接文字的前 24 个字）和报错原文 `p.err`。里面可能有棋手用户名或棋谱，按内容认不出来，`pvuv-loader.ts` 的改写对所有站都整项删除（`PVUV_TEXT_FIELDS`），点击与报错次数照常保留。其余自动收集的项：表单只报标识（`#id`、`form[name]` 或 `form@路径`）；下载只报脱敏路径与扩展名；外链只报对方域名；页面地址去掉 utm 以外的参数。
+端到端见 `apps/web/e2e/pvuv-cookieless.spec.ts`（随 `playwright.accountless.config.ts` 在 CI 里跑，脚本与上报都是替身）。
+
+### 配置
+
+在 web 的对应环境配置下列公开值，Cloudflare 写在 `apps/web/wrangler.jsonc` 的 `vars`，自托管写在 `.env`。自托管的预渲染页面在构建时取 `template.config.ts` 的 `analytics.pvuvSite` 和 `analytics.pvuvSites`。这些变量仅用于 web。
 
 | 配置 | 含义 |
 |---|---|
@@ -208,6 +227,8 @@ pvuv 默认关闭。在 web 的对应环境配置下列公开值，Cloudflare �
 | `PVUV_SITES` / `analytics.pvuvSites` | 多站映射，格式为 `host=siteId,host=siteId`。域名比较规则沿用 Plausible，转小写并去掉端口、末尾的点和开头的 `www.`。 |
 
 浏览器按实际访问域名选 site。应用区、后台与接口路径，以及地址里带令牌或回跳地址的认证页与分享页（重置密码、接受邀请、登录、注册、找回密码、邮箱验证、分享页 `/s/…`、分享卡片 `/share-card/…`，含语言前缀）不加载脚本或上报；这些地址返回 404 时（如 `/s`、`/s/sample`、`/share-card/sample/…`、`/zh/app/…`、非管理员访问 `/admin/…`）服务端按访客实际请求的路径判断，同样不输出 pvuv 配置，普通不存在的公开地址照常输出。判断前路径先反复解码、还原编码斜杠（`%2F`）与点段、忽略大小写与语言前缀（`packages/shared/src/route-path.ts` 的 `pvuvRouteKeys`），只用于判断，正常路径上报时保留原样。pvuv 的脚本会上报完整地址，模板在加载它之前改写发往上报地址的请求：本站地址只保留 origin、路径（分享页 `/s/…` 与分享卡片 `/share-card/…` 前缀之后整体、UUID、长串标识、JWT 与含 `@` 的段折叠为 `:token`，应用区只留前缀）和 `utm_*` 参数（另保留 pvuv 识别机器人用的 `__pvhp=1`），去掉 hash，外站地址只留 origin。脚本已在运行时客户端跳进应用区、上面这些认证页、分享页与分享卡片（含语言前缀、编码与大小写变体）或无法解码的地址时，这一页的事件整条丢弃（与是否加载脚本同一判定，`route-path.ts` 的 `isPvuvBlockedPath`），下一页把它当来源时只留到敏感前缀，前缀后的段一律不保留（`/login/…` 记成 `/login/:token`，分享页 `/s/:token`、分享卡片 `/share-card/:token`、应用区只留前缀；编码斜杠、多重编码这类按段对不齐的写法整条记成 `/:token`）。自定义事件的首触落地路径 `landing_path` 只记路径；没有首触记录（缺省值 `(none)`）时不发送这个字段。其他字段里出现地址时，删除该字段或丢弃这一条事件，丢弃次数记在页面的 `window.__pvuvDropped` 中。改写规则在 `apps/web/src/features/analytics/pvuv-rewrite.ts`，敏感前缀默认取 `route-path.ts` 的 `PVUV_SENSITIVE_PATHS`；改写或门禁传入自定义 `sensitivePaths` 时替换默认列表，但分享页 `/s` 与分享卡片 `/share-card` 两个分享前缀（`PVUV_SHARE_PATHS`）仍然生效。含地址的事件属性在 `pvuv-loader.ts` 的 `pvuvRewrite` 中配置。关闭 `features.analytics`（设为 `false`）或访客开启 DNT / GPC 时也不加载。
+
+### 加载时机
 
 符合条件的公开页会等浏览器空闲再加载统计，避免与首屏渲染和首次交互争抢主线程。浏览器支持 `requestIdleCallback` 时设置 4 秒超时，否则在页面加载完成后延迟 1.5 秒。到时才下载 `pvuv-loader.ts`，先安装上报改写闸，确认生效后再插入一次 `f.js`。未配置 pvuv 时，传输闸与改写规则不进入任何页面的水合包。
 
@@ -222,13 +243,11 @@ pvuv 默认关闭。在 web 的对应环境配置下列公开值，Cloudflare �
 浏览器统计看不到不执行脚本的爬虫。前置 Worker 可以在返回响应之后，把爬虫对公开页的抓取报给 pvuv（`apps/web/src/features/analytics/crawler-hits.ts`，
 在 `front/project.ts` 的 `finalizeResponse` 调用）。只报构建时已知的真实公开页面（预渲染出的页面，加上 `accountless-routes.project.ts` 里由服务端输出的固定地址；关闭的功能、没发布的地址、接口与密钥文件都不报）的路径与最终状态码，不带查询参数；失败不重试、不记日志。
 
-现在没有开启。开启要在同一次发布里做完：
+站点取自 `apps/web/wrangler.jsonc` 对应环境 `vars` 的 `PVUV_SITE` / `PVUV_SITES`，构建时写进前置；与 `features.analytics` 无关，关掉页面统计后照旧。隐私政策各语言（`apps/web/content/legal/<语言>/privacy.mdx`）写明了把爬虫的访问地址、时间、状态、浏览器标识、IP 与所属网络发给 pvuv，外发字段变化时一起改。
 
-1. 隐私政策各语言（`apps/web/content/legal/<语言>/privacy.mdx`）写明把爬虫的访问地址、时间、浏览器标识、IP 与所属网络发给 pvuv。
-2. 在 `apps/web/wrangler.jsonc` 对应环境的 `vars` 填 `PVUV_SITE` 或 `PVUV_SITES`。`features.analytics` 保持 `false` 时页面不会因此加载统计脚本。
-3. 在 pvuv 建只写的 “Crawler sync” 令牌，录入前置的密钥 `PVUV_INGEST_TOKEN`（`wrangler secret put PVUV_INGEST_TOKEN -c wrangler.front.jsonc --env production`）。它是可选的，不写进 `secrets.required`：没有它时不上报，也不影响发布。
+本站的站点与隐私政策已就绪，录入令牌后生效：在 pvuv 建只写的 “Crawler sync” 令牌，录入前置的密钥 `PVUV_INGEST_TOKEN`（`wrangler secret put PVUV_INGEST_TOKEN -c wrangler.front.jsonc --env production`）。它是可选的，不写进 `secrets.required`：没有它时不上报，也不影响发布。
 
-[pvuv 爬虫同步](https://api.pvuv.ai/docs/crawler-sync.md)（2026-12-31 核对）
+[pvuv 爬虫同步](https://api.pvuv.ai/docs/crawler-sync.md)（2027-01-01 核对）
 
 ## 9. 后台统计口径
 

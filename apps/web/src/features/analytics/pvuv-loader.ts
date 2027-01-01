@@ -4,6 +4,7 @@ import type { PvuvHeadConfig } from './pvuv.ts'
 import {
   PVUV_KEPT_QUERY_PARAMS,
   PVUV_PATH_FIELDS,
+  PVUV_TEXT_FIELDS,
   PVUV_TOKEN_PATHS,
   PVUV_URL_FIELDS,
   rewritePvuvReport,
@@ -26,7 +27,7 @@ import {
  * 当前 origin 与 PVUV_SITES 映射的全部主机（含 www. 形式）算本站，本站地址只留脱敏路径与 utm_*；
  * 敏感前缀（route-path.ts 的 PVUV_SENSITIVE_PATHS：认证页、分享页 /s、分享卡片 /share-card 等）作为当前页时整条事件丢弃，
  * 作为来源等地址时前缀之后折叠为单个 :token；语言前缀按模板配置；应用区只留前缀。查询参数保留 utm_* 与 pvuv 的蜜罐 __pvhp=1；
- * 字段白名单与软字段用默认值。改写时丢弃的事件与字段计入 window.__pvuvDropped（e2e 断言正常场景为 0）。
+ * 夹带页面文字的字段（PVUV_TEXT_FIELDS）一律删除：按钮文字与报错里可能有棋手用户名或棋谱。字段白名单与软字段用默认值。改写时丢弃的事件与字段计入 window.__pvuvDropped（e2e 断言正常场景为 0）。
  */
 export function pvuvRewrite(body: string, config: PvuvHeadConfig): string | null {
   const hosts = Object.keys(config.sites).flatMap((host) => [host, `www.${host}`])
@@ -39,6 +40,7 @@ export function pvuvRewrite(body: string, config: PvuvHeadConfig): string | null
     urlFields: PVUV_URL_FIELDS,
     pathFields: PVUV_PATH_FIELDS,
     appAreaPrefixes: APP_AREA_PREFIXES,
+    omitFields: PVUV_TEXT_FIELDS,
     onDrop: (kind) => recordPvuvDrop(kind === 'event' ? 'events' : 'fields'),
   })
 }
@@ -58,6 +60,8 @@ export function insertPvuvScript(config: PvuvHeadConfig, site: string, id: strin
   script.setAttribute('data-site', site)
   script.setAttribute('data-api', config.api)
   script.setAttribute('data-exclude', config.exclude)
+  // 只开 pvuv 的站对每个地区的访客都不写 Cookie 与本机存储（https://api.pvuv.ai/docs/tracking.md §1b，2027-01-01 核对）
+  if (templateConfig.features.analytics === 'pvuv') script.setAttribute('data-cookieless', 'always')
   document.head.appendChild(script)
   return true
 }
