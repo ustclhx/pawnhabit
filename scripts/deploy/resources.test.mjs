@@ -120,30 +120,55 @@ for (const [kind, path] of [
   ['Queues', '/queues'],
   ['Hyperdrive', '/hyperdrive/configs'],
 ])
-  test(`${kind} 清单返回 200 但正文残缺：--apply 停下，不创建任何资源`, async (t) => {
-    const root = checkout(t, 'export default { auth: { enabled: true } }', {
-      hyperdrive: [{ binding: 'HYPERDRIVE', id: '0'.repeat(32) }],
-      r2_buckets: [{ binding: 'FILES', bucket_name: 'acme-files-production' }],
-      queues: { producers: [{ binding: 'EMAIL', queue: 'acme-email-production' }] },
+  for (const [problem, body, reason] of [
+    ['正文残缺', () => '{"success":true,"result":', '返回内容不完整或格式不对'],
+    [
+      '空页但还有后续',
+      // R2 靠游标表示还有下一页；同一个游标给两次就是读不下去
+      (r2) =>
+        JSON.stringify({
+          success: true,
+          result: r2 ? { buckets: [] } : [],
+          result_info: r2 ? { cursor: 'more' } : { total_count: 1 },
+        }),
+      '分页',
+    ],
+    [
+      '名称是空白',
+      (r2) =>
+        JSON.stringify({
+          success: true,
+          result: r2
+            ? { buckets: [{ name: ' ' }] }
+            : [{ id: ' ', name: ' ', title: ' ', queue_id: ' ', queue_name: ' ' }],
+        }),
+      '返回内容不完整或格式不对',
+    ],
+  ])
+    test(`${kind} 清单${problem}：--apply 停下，不创建任何资源`, async (t) => {
+      const root = checkout(t, 'export default { auth: { enabled: true } }', {
+        hyperdrive: [{ binding: 'HYPERDRIVE', id: '0'.repeat(32) }],
+        r2_buckets: [{ binding: 'FILES', bucket_name: 'acme-files-production' }],
+        queues: { producers: [{ binding: 'EMAIL', queue: 'acme-email-production' }] },
+      })
+      const fake = fakeCloudflare()
+      const methods = []
+      const lines = []
+      const log = (line) => lines.push(line)
+      const code = await run({
+        root,
+        argv: ['--env', 'production', '--apply', '--allow-production'],
+        env: { CLOUDFLARE_API_TOKEN: 'tok', CLOUDFLARE_ACCOUNT_ID: 'acct' },
+        fetch: async (input, init) => {
+          methods.push(init.method)
+          return new URL(input).pathname.endsWith(path)
+            ? new Response(body(kind === 'R2'), { status: 200 })
+            : fake.fetch(input, init)
+        },
+        log,
+        error: log,
+      })
+      assert.equal(code, 1, lines.join('\n'))
+      assert.match(lines.join('\n'), new RegExp(`${kind} 列表失败：${reason}`))
+      assert.ok(methods.every((method) => method === 'GET'))
     })
-    const fake = fakeCloudflare()
-    const methods = []
-    const lines = []
-    const log = (line) => lines.push(line)
-    const code = await run({
-      root,
-      argv: ['--env', 'production', '--apply', '--allow-production'],
-      env: { CLOUDFLARE_API_TOKEN: 'tok', CLOUDFLARE_ACCOUNT_ID: 'acct' },
-      fetch: async (input, init) => {
-        methods.push(init.method)
-        return new URL(input).pathname.endsWith(path)
-          ? new Response('{"success":true,"result":', { status: 200 })
-          : fake.fetch(input, init)
-      },
-      log,
-      error: log,
-    })
-    assert.equal(code, 1, lines.join('\n'))
-    assert.match(lines.join('\n'), new RegExp(`${kind} 列表失败：返回内容不完整或格式不对`))
-    assert.ok(methods.every((method) => method === 'GET'))
-  })

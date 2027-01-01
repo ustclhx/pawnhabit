@@ -442,3 +442,97 @@ for (const kind of KINDS)
       assert.equal(calls, 1)
     }
   })
+
+const named = (kind, name, id = name) =>
+  ({
+    kv: { id, title: name },
+    r2: { name },
+    queue: { queue_id: id, queue_name: name },
+    hyperdrive: { id, name },
+  })[kind]
+const pageOf = (kind, names, info) =>
+  JSON.stringify({
+    success: true,
+    result:
+      kind === 'r2'
+        ? { buckets: names.map((n) => named(kind, n)) }
+        : names.map((n) => named(kind, n)),
+    result_info: info,
+  })
+
+/** 依次返回 `pages`，记录实际发出的查询串。 */
+function paged(pages) {
+  const queries = []
+  const client = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    fetch: async (input) => {
+      queries.push(new URL(input).search)
+      return new Response(pages[queries.length - 1], { status: 200 })
+    },
+  })
+  return { client, queries }
+}
+
+for (const kind of ['kv', 'queue', 'hyperdrive']) {
+  const page = (names, total_count) => pageOf(kind, names, { per_page: 20, total_count })
+
+  test(`${kind} list: short and empty pages are followed while the totals say more`, async () => {
+    const short = paged([page(['a'], 2), page(['b'], 2)])
+    assert.deepEqual(
+      (await short.client.list(kind)).map((item) => item.name),
+      ['a', 'b'],
+    )
+    assert.equal(short.queries.length, 2)
+
+    for (const pages of [
+      [page([], 1)],
+      [page(['a'], 2), page([], 2)],
+      // 后一页改口说没有了，仍以说过的总数为准
+      [page(['a'], 3), page([], 1)],
+      [page(['a', 'b'], 1)],
+    ]) {
+      const { client, queries } = paged(pages)
+      await assert.rejects(client.list(kind), /列表失败：分页不完整/)
+      assert.equal(queries.length, pages.length)
+    }
+  })
+}
+
+test('queue list: total_pages alone also keeps the walk going', async () => {
+  const page = (names) => pageOf('queue', names, { per_page: 500, total_pages: 2 })
+  const done = paged([page(['a']), page(['b'])])
+  assert.equal((await done.client.list('queue')).length, 2)
+  await assert.rejects(paged([page([])]).client.list('queue'), /分页不完整/)
+})
+
+test('r2 list follows the cursor through empty pages and ignores the bucket total', async () => {
+  const page = (names, cursor) => pageOf('r2', names, { cursor, total_count: 9 })
+  const { client, queries } = paged([page([], 'one'), page(['a'], 'two'), page(['b'])])
+  assert.deepEqual(
+    (await client.list('r2')).map((item) => item.name),
+    ['a', 'b'],
+  )
+  assert.match(queries[1], /cursor=one/)
+  assert.match(queries[2], /cursor=two/)
+
+  for (const pages of [
+    [page([], 'one'), page([], 'one')],
+    [page([], 7)],
+    [page([], 'one'), '{"success":true}'],
+  ])
+    await assert.rejects(paged(pages).client.list('r2'), /R2 列表失败/)
+})
+
+for (const kind of KINDS)
+  test(`${kind} list: a blank name or id is unreadable, other spacing is kept`, async () => {
+    const blank = [pageOf(kind, [' '])]
+    if (kind !== 'r2') {
+      const item = (name, id) => JSON.stringify({ success: true, result: [named(kind, name, id)] })
+      blank.push(item('name', ' \t'), item('  ', 'id'))
+    }
+    for (const body of blank)
+      await assert.rejects(paged([body]).client.list(kind), /返回内容不完整或格式不对/)
+    const [kept] = await paged([pageOf(kind, [' spaced '])]).client.list(kind)
+    assert.equal(kept.name, ' spaced ')
+  })

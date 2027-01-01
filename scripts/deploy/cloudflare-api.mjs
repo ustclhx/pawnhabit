@@ -355,25 +355,41 @@ export function createCloudflareApi({
   function resources(kind, list, map) {
     if (!Array.isArray(list) || !list.every(isRecord)) throw malformed(kind, 'list')
     const items = list.map(map)
-    if (!items.every((item) => isText(item.id) && isText(item.name))) throw malformed(kind, 'list')
+    const readable = (value) => isText(value) && value.trim() !== ''
+    if (!items.every((item) => readable(item.id) && readable(item.name)))
+      throw malformed(kind, 'list')
     return items
   }
 
-  /** page / per_page 分页：直到本页不满、达到 total_count 或 total_pages。 */
+  /**
+   * page / per_page 分页。`total_count`（KV、Queues、Hyperdrive）与 `total_pages`（Queues）说明还有数据时，
+   * 短页也继续读；读到空页仍不够，或读完条数对不上，算读取失败。两者都没给时读到不满一页为止。
+   */
   async function listPaged(kind, path, perPage, map) {
     const items = []
+    let totalCount
+    let totalPages
+    const larger = (known, value) =>
+      typeof value === 'number' ? Math.max(value, known ?? 0) : known
     for (let page = 1; page <= MAX_PAGES; page += 1) {
       const payload = await request(kind, 'list', `${path}?page=${page}&per_page=${perPage}`)
       const { result } = payload
       items.push(...resources(kind, result, map))
       const info = payload.result_info ?? {}
-      if (result.length === 0 || result.length < (info.per_page ?? perPage)) return items
-      if (typeof info.total_count === 'number' && items.length >= info.total_count) return items
-      if (typeof info.total_pages === 'number' && page >= info.total_pages) return items
+      totalCount = larger(totalCount, info.total_count)
+      totalPages = larger(totalPages, info.total_pages)
+      const more = items.length < (totalCount ?? 0) || page < (totalPages ?? 0)
+      const unknown = totalCount === undefined && totalPages === undefined
+      if (result.length > 0 && (more || (unknown && result.length >= (info.per_page ?? perPage))))
+        continue
+      if (more || (totalCount !== undefined && items.length !== totalCount))
+        throw malformed(kind, 'list', '分页不完整')
+      return items
     }
     throw new CloudflareApiError({ kind, action: 'list', reason: `分页超过 ${MAX_PAGES} 页` })
   }
 
+  /** R2 只按游标翻页：有游标就继续，空页也一样。桶总数是最终一致的，不拿来核对。 */
   async function listR2() {
     const items = []
     let cursor
@@ -383,8 +399,10 @@ export function createCloudflareApi({
       const payload = await request('r2', 'list', `/r2/buckets?${query}`)
       const { buckets } = payload.result
       items.push(...resources('r2', buckets, (item) => ({ id: item.name, name: item.name })))
-      cursor = payload.result_info?.cursor
-      if (!cursor || buckets.length === 0) return items
+      const next = payload.result_info?.cursor
+      if (next === undefined || next === null || next === '') return items
+      if (!isText(next) || next === cursor) throw malformed('r2', 'list', '分页信息不对')
+      cursor = next
     }
     throw new CloudflareApiError({ kind: 'r2', action: 'list', reason: `分页超过 ${MAX_PAGES} 页` })
   }
