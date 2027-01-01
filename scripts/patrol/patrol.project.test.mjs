@@ -542,6 +542,8 @@ describe('时限', () => {
       assert.equal(result, '超时')
       assert.match(report, /^# 巡检结果：巡检超时，没能确认网站状态/)
       assert.doesNotMatch(report, /网站有故障/)
+      // 被总时限取消的请求不能记成看到了什么
+      assert.doesNotMatch(report, /连不上|一直没有应答/)
       assert.equal(report.match(/网站服务器出错/g)?.length ?? 0, before)
     })
 
@@ -549,6 +551,7 @@ describe('时限', () => {
     fault = both(only('/', html(500, 'x')), only('/chess-review', 'hang'))
     const { report } = await run('hourly', slow)
     assert.match(report, /## 首页（没能确认）[\s\S]*网站服务器出错/)
+    assert.doesNotMatch(report, /## 对局分析页/)
   })
 
   test('入口名写错：抛错', async () => {

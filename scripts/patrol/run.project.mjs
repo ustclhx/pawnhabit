@@ -55,7 +55,9 @@ export function requester(rewrite, signal) {
       const target = new URL(rewrite(url))
       const timeout = AbortSignal.timeout(timeoutMs)
       const empty = { headers: {}, body: Buffer.alloc(0) }
-      const lost = (error) =>
+      const lost = (error) => {
+        // 到总时限被取消的请求不算看到了什么：一直不返回，没查完的项就不会记成「连不上」
+        if (signal.aborted) return
         resolve({
           ...empty,
           status: 0,
@@ -64,6 +66,7 @@ export function requester(rewrite, signal) {
           refused:
             error?.code === 'ERR_PROXY_TUNNEL' && error.statusCode >= 400 && error.statusCode < 500,
         })
+      }
       const request = (target.protocol === 'https:' ? https : http).request(
         target,
         {
@@ -305,8 +308,6 @@ export async function patrol(
       const round = { at: new Date(), results: new Map() }
       rounds.push(round)
       await Promise.race([runRound(round, pending, context), expired])
-      // 到时限时留下这一刻已经查到的；之后被取消的请求不算
-      round.results = new Map(round.results)
       pending = pending.filter((check) => round.results.get(check)?.kind)
     }
     timedOut = stop.signal.aborted
