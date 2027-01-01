@@ -2,9 +2,11 @@
 //   undefined                 通过
 //   { note }                  通过，但摘要里要注明
 //   { unchecked }             这次查不了：不算恢复，也不算故障
+//   { skipped, note? }        这次没真正验证到：前面没过过就记「没能复核」，否则按通过
 //   { kind, seen, detail }    没过。seen 给人看，detail 只进日志。kind：
 //                               site 收到本站的应答但不对；limit 对局平台限流；source 没能从对局平台取到对局；
-//                               unreached 没连上；proxy 本机代理明确拒绝
+//                               unreached 没收到任何响应头；proxy 本机代理明确拒绝；
+//                               unclear 经代理的明文 http 收到网关错误，分不清是谁给的
 
 export const SITE = 'https://pawnhabit.com'
 const WWW = 'https://www.pawnhabit.com'
@@ -38,7 +40,7 @@ export const CONTROLS = [
 
 const wrong = (seen, detail) => ({ kind: 'site', seen, detail })
 
-/** 没拿到本站的应答时说明是哪一种；拿到了返回 undefined */
+/** 没拿到本站的应答、或分不清是不是本站给的时说明是哪一种；拿到了返回 undefined */
 function notReached(url, response) {
   const plain = url.startsWith('http:')
   if (response.refused || response.status === 407)
@@ -51,8 +53,13 @@ function notReached(url, response) {
       plain,
     }
   // 明文 http 经代理时，代理连不上目标也是用这几个状态码应答
-  if (plain && [502, 503, 504].includes(response.status))
-    return { kind: 'unreached', seen: '连不上', detail: String(response.status), plain }
+  if (response.proxied && [502, 503, 504].includes(response.status))
+    return {
+      kind: 'unclear',
+      seen: `经本机代理访问时应答 ${response.status}，分不清是代理给的还是网站给的`,
+      detail: String(response.status),
+      plain,
+    }
   return undefined
 }
 
@@ -70,9 +77,9 @@ function wrongStatus(url, response, expected) {
   const lost = notReached(url, response)
   if (lost) return lost
   if (response.tooBig) return wrong('返回的内容大得不正常')
-  return response.status === expected
-    ? undefined
-    : wrong(describeStatus(response.status, expected), `状态码 ${response.status}`)
+  if (response.status !== expected)
+    return wrong(describeStatus(response.status, expected), `状态码 ${response.status}`)
+  return response.incomplete ? wrong('收到了应答但内容没传完', response.code) : undefined
 }
 
 const directives = (response) =>
@@ -103,7 +110,7 @@ function item(name, impact, url, run, extra) {
 function page(path, name, impact, { full, texts = [], clean, analysis }) {
   const url = `${SITE}${path}`
   const run = async ({ get, indexable }) => {
-    const response = await get(url)
+    const response = await get(url, { expect: 200 })
     const status = wrongStatus(url, response, 200)
     if (status) return status
     const body = response.body.toString()
@@ -136,7 +143,7 @@ function siteFile(path, expected) {
     '访客看不出区别，但搜索引擎或 AI 读不到正确的网站信息。',
     url,
     async ({ get, indexable }) => {
-      const response = await get(url)
+      const response = await get(url, { expect: 200 })
       const problem = wrongStatus(url, response, 200) ?? wrongContent(response, expected)
       if (problem) return problem
       return (await indexable()) === false && !noindexed(response) ? missingMark() : undefined
@@ -161,7 +168,7 @@ function health(full) {
     '网站程序状态异常，访客可能打不开页面或用不了导入。',
     url,
     async ({ get }) => {
-      const response = await get(url)
+      const response = await get(url, { expect: 200 })
       const status = wrongStatus(url, response, 200)
       if (status) return status
       const body = healthBody(response)
@@ -183,7 +190,7 @@ function closed(path, { hidden = true } = {}) {
     '这个地址本应显示「找不到页面」，现在访客可能看到不该开放的内容或报错。',
     url,
     async ({ get }) => {
-      const response = await get(url)
+      const response = await get(url, { expect: 404 })
       return (
         wrongStatus(url, response, 404) ??
         (hidden && !noindexed(response) ? missingMark() : undefined)
@@ -194,7 +201,7 @@ function closed(path, { hidden = true } = {}) {
 
 function redirect(url, location, name, impact) {
   return item(name, impact, url, async ({ get }) => {
-    const response = await get(url)
+    const response = await get(url, { expect: 301 })
     return (
       wrongStatus(url, response, 301) ??
       (response.headers.location?.[0] === location ? undefined : wrong('跳转到了错误的地址'))
@@ -204,18 +211,20 @@ function redirect(url, location, name, impact) {
 
 /** www 上直接返回、不跳转的静态文件：永远不收录，且合并后只有一条 noindex */
 function wwwFile(name, locate, expected) {
+  // 解析到过的地址留给后面的轮次：那时首页打不开也能复核这个文件
+  let path
   const file = item(
     `www 上的${name}`,
     'www 地址上的文件读取不正常，可能影响页面显示或让搜索引擎收录到重复内容。',
     WWW,
     async ({ get }) => {
-      const path = await locate(get)
+      path ||= await locate(get)
       // 首页没打开时由「首页」那一项报，这里不跟着再报一次
-      if (path === undefined) return undefined
+      if (path === undefined) return { skipped: '首页没打开，取不到程序文件的地址' }
       if (path === null) return wrong('首页里找不到程序文件的地址')
       const url = `${WWW}${path}`
       file.url = url
-      const response = await get(url)
+      const response = await get(url, { expect: expected ? 200 : 404 })
       const problem = expected
         ? (wrongStatus(url, response, 200) ?? wrongContent(response, expected))
         : wrongStatus(url, response, 404)
@@ -229,8 +238,8 @@ function wwwFile(name, locate, expected) {
 }
 
 async function programFile(get) {
-  const home = await get(`${SITE}/`)
-  if (home.status !== 200) return undefined
+  const home = await get(`${SITE}/`, { expect: 200 })
+  if (home.status !== 200 || home.incomplete) return undefined
   return /\/assets\/[A-Za-z0-9_.-]+\.js/.exec(home.body.toString())?.[0] ?? null
 }
 
@@ -240,7 +249,7 @@ function scan(path) {
     `拦截扫描请求 ${path}`,
     '访客看不出区别，但探测网站漏洞的请求没有被拦下。',
     url,
-    async ({ get }) => wrongStatus(url, await get(url), 403),
+    async ({ get }) => wrongStatus(url, await get(url, { expect: 403 }), 403),
   )
 }
 
@@ -250,9 +259,17 @@ const SOURCE_CODES = new Set(['SOURCE_UNAVAILABLE', 'SOURCE_TIMEOUT', 'PLAYER_NO
 function importGames(platform, username, label) {
   const url = `${SITE}/api/chess/import?platform=${platform}&username=${username}`
   const run = async ({ get, importTimeoutMs }) => {
-    const response = await get(url, importTimeoutMs)
+    // 出错时要读正文里的错误代码，所以不按状态码提前结束
+    const response = await get(url, { timeoutMs: importTimeoutMs })
     const lost = notReached(url, response)
     if (lost) return lost
+    if (response.incomplete)
+      return wrong(
+        response.status === 200
+          ? '收到了应答但内容没传完'
+          : `本站的导入出错（${response.status}，内容没传完）`,
+        response.code,
+      )
     let body
     try {
       body = JSON.parse(response.body.toString())
@@ -273,7 +290,10 @@ function importGames(platform, username, label) {
         : { unchecked: '本站按访客限次拒绝了这次导入（本机这个网络刚导入得太多）' }
     }
     if (code === 'NO_GAMES')
-      return { note: `${label} 样本棋手近期没有对局，这次没验证到导入结果。` }
+      return {
+        skipped: `${label} 样本棋手近期没有对局`,
+        note: `${label} 样本棋手近期没有对局，这次没验证到导入结果。`,
+      }
     if (SOURCE_CODES.has(code))
       return {
         kind: 'source',

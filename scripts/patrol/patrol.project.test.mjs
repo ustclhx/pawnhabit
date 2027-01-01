@@ -71,6 +71,7 @@ const GAME = {
 }
 const importError = (status, code, details) =>
   json(status, { error: { code, message: 'x', ...(details && { details }) } })
+const summary = (code, output) => `启动器退出码 ${code}｜${output.split('\n')[0]}`
 
 const FILES = {
   '/robots.txt': [
@@ -110,23 +111,35 @@ function healthy(url) {
 let server
 let origin
 let outDir
-/** 每个用例改写部分地址的应答：返回 undefined 用正常应答，'drop' 断开连接，'hang' 不应答 */
+/**
+ * 每个用例改写部分地址的应答：返回 undefined 用正常应答，'drop' 断开连接，'hang' 不应答；
+ * 应答带 `stall` 时发完响应头后正文卡住，带 `cut` 时正文传一半就断开
+ */
 let fault
+/** 假服务当代理时，对建立通道请求回的状态码 */
+let connectStatus
 let hits
 let agents
 
 before(async () => {
   server = createServer((request, response) => {
-    const [, scheme, host, rest = ''] = /^\/(https?)\/([^/]+)(\/.*)?$/.exec(request.url)
-    const url = new URL(`${scheme}://${host}${rest}`)
+    // 当代理用时收到的是完整地址，否则是 rewrite 拼出来的 /协议/域名/路径
+    const [, scheme, host, rest = ''] = /^\/(https?)\/([^/]+)(\/.*)?$/.exec(request.url) ?? []
+    const url = new URL(scheme ? `${scheme}://${host}${rest}` : request.url)
     hits.set(url.href, (hits.get(url.href) ?? 0) + 1)
     agents.add(request.headers['user-agent'])
     const answer = fault(url, hits.get(url.href)) ?? healthy(url)
     if (answer === 'hang') return
     if (answer === 'drop') return request.socket.destroy()
     response.writeHead(answer.status, answer.headers)
+    if (answer.stall || answer.cut) {
+      response.write('<')
+      if (answer.cut) setTimeout(() => response.socket?.destroy(), 20)
+      return
+    }
     response.end(Buffer.from(answer.body, 'latin1'))
   })
+  server.on('connect', (_, socket) => socket.end(`HTTP/1.1 ${connectStatus} No\r\n\r\n`))
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${server.address().port}`
 })
@@ -427,6 +440,16 @@ describe('收录标记', () => {
     assert.equal((await run('daily')).code, EXIT.quiet)
   })
 
+  test('读到过开关后版本接口坏了：复查时照样核对收录标记', async () => {
+    fault = both(only('/pricing', html(200, page('/pricing', { meta: '' }))), (url, hit) =>
+      url.href === href('/api/health') && hit > 1 ? html(500, 'x') : undefined,
+    )
+    const { code, report } = await run('daily')
+    assert.equal(code, EXIT.wake, report)
+    assert.doesNotMatch(report, /恢复|没能复核/)
+    assert.equal(at('/api/health'), 1)
+  })
+
   test('开关读不到：注明没查，不算故障', async () => {
     fault = open
     const { code, report } = await run('daily', { indexableAt: () => undefined })
@@ -485,7 +508,7 @@ describe('对局导入的归因', () => {
     fault = byRound(LICHESS, broken, broken, source)
     const { code, report } = await run('daily')
     assert.equal(code, EXIT.wake)
-    assert.match(report, /^# 巡检结果：网站有故障/)
+    assert.match(report, /^# 巡检结果：Lichess 对局导入三次都没完成，原因还不能确定\n/)
     assert.equal(report.match(/本站的导入出错（500）/g).length, 2)
     assert.match(report, /没能从 Lichess 取到对局/)
   })
@@ -641,8 +664,9 @@ describe('启动器', () => {
     ['Node 路径写错', exits(10), { node: '/no/such/node' }],
     ['没给 Node 路径', exits(10), { node: '' }],
   ])
-    test(`${name}：唤醒并留下说明`, async () => {
+    test(`${name}：唤醒并留下说明`, async (t) => {
       const { code, output, report, log } = await launch(files, options)
+      t.diagnostic(summary(code, output))
       assert.equal(code, 0)
       assert.match(
         output,
@@ -673,6 +697,312 @@ describe('启动器', () => {
   })
 })
 
+describe('启动器跑整套巡检（本地假服务）', () => {
+  /** 临时目录里放真实的启动器和巡检模块，入口只替换网络地址、轮间隔和时限 */
+  const ENTRY = `
+import { fileURLToPath } from 'node:url'
+import { patrol } from './run.project.mjs'
+const { FAKE_ORIGIN, FAKE_PAGE_MS = '2000', FAKE_TOTAL_MS = '20000' } = process.env
+const rewrite = (url) => {
+  const { protocol, host, pathname, search } = new URL(url)
+  // 配了假代理时，该走代理的地址保持原样
+  if (protocol === 'http:' && process.env.HTTP_PROXY) return url
+  if (protocol === 'https:' && process.env.HTTPS_PROXY && host.endsWith('pawnhabit.com')) return url
+  return FAKE_ORIGIN + '/' + protocol.slice(0, -1) + '/' + host + pathname + search
+}
+const code = await patrol(process.argv[2], {
+  outDir: fileURLToPath(new URL('../../test-results/patrol/', import.meta.url)),
+  rewrite,
+  gapMs: 5,
+  timeouts: { page: Number(FAKE_PAGE_MS), import: 2000, control: 2000 },
+  totalMs: Number(FAKE_TOTAL_MS),
+  indexableAt: () => false,
+})
+process.stdout.write('', () => process.exit(code))
+`
+
+  async function launch(t, mode, env = {}) {
+    const dir = tempDir()
+    for (const sub of ['scripts/patrol', 'scripts/lib'])
+      mkdirSync(join(dir, sub), { recursive: true })
+    for (const file of [
+      'patrol/patrol.project.sh',
+      'patrol/run.project.mjs',
+      'patrol/checks.project.mjs',
+      'lib/site-indexable.mjs',
+    ])
+      copyFileSync(join(ROOT, 'scripts', file), join(dir, 'scripts', file))
+    writeFileSync(join(dir, 'scripts/patrol/patrol.project.mjs'), ENTRY)
+    const child = spawn(
+      '/bin/sh',
+      [join(dir, 'scripts/patrol/patrol.project.sh'), mode, process.execPath],
+      { env: { PATH: '/usr/bin:/bin', HOME: dir, FAKE_ORIGIN: origin, ...env } },
+    )
+    let output = ''
+    child.stdout.on('data', (chunk) => {
+      output += chunk
+    })
+    const code = await new Promise((resolve) => child.on('close', resolve))
+    assert.equal(readFileSync(join(dir, `test-results/patrol/report-${mode}.md`), 'utf8'), output)
+    t.diagnostic(summary(code, output))
+    return { code, output }
+  }
+
+  const proxy = (name) => ({ [name]: origin, NO_PROXY: '127.0.0.1' })
+  const HTTP_HOME = 'http://pawnhabit.com/'
+  const PROGRAM = 'https://www.pawnhabit.com/assets/index-abc.js'
+  const FAULT = /^# 巡检结果：网站有故障\n/
+  const UNVERIFIED = /^# 巡检结果：前面没过，这次没能复核\n/
+  const controlsDown = (url) => (/pawnhabit\.com$/.test(url.host) ? undefined : 'drop')
+  const source = importError(502, 'SOURCE_UNAVAILABLE')
+  const limit = importError(429, 'RATE_LIMITED', { retryAfterSeconds: 60 })
+  /** 第 1 次请求给 first，之后给 later */
+  const then = (path, first, later) => (url, hit) =>
+    url.href === href(path) ? (hit === 1 ? first : later) : undefined
+
+  /**
+   * 每个场景：[名字, 假服务的改写, 退出码, 摘要里要有的, 摘要里不能有的, 入口与环境]。
+   * 改写在用例里才生成，因为它用到上面各个应答。
+   */
+  const scenarios = [
+    // 第 1 轮审查要求的场景
+    ['正常的每日巡检', () => () => undefined, 1, [/网站正常/], [], { mode: 'daily' }],
+    ['首页 500 三轮', () => only('/', html(500, 'x')), 0, [FAULT, /第 3 次.*（500）/]],
+    [
+      '定价页返回 200 错误页',
+      () => only('/pricing', html(200, '<h1>Oops</h1>')),
+      0,
+      [FAULT, /像错误页或空白页/],
+      [],
+      { mode: 'daily' },
+    ],
+    [
+      '两轮 500 后第三轮挂起',
+      () => byRound('/', html(500, 'x'), html(500, 'x'), 'hang'),
+      0,
+      [/^# 巡检结果：巡检超时，没能确认网站状态\n/],
+      [/网站有故障/],
+      { env: { FAKE_PAGE_MS: '60000', FAKE_TOTAL_MS: '1500' } },
+    ],
+    ['全断网', () => () => 'drop', 1, [/^# 巡检结果：这次没查成\n/]],
+    [
+      '代理只对本站建不了通道（502）',
+      () => () => undefined,
+      0,
+      [/^# 巡检结果：这台电脑连不上本站\n/],
+      [],
+      { connect: 502 },
+    ],
+    [
+      '代理明确拒绝建立本站连接（403）',
+      () => () => undefined,
+      1,
+      [/^# 巡检结果：这次没查成\n/, /代理拒绝了这次连接/],
+      [],
+      { connect: 403 },
+    ],
+    [
+      '首页 500，另一项和 Cloudflare 对照都断开',
+      () =>
+        both(
+          only('/', html(500, 'x')),
+          only('/chess-review', 'drop'),
+          controlDown('www.cloudflare.com'),
+        ),
+      0,
+      [FAULT],
+    ],
+
+    // 收到了响应头就是本站给了应答
+    [
+      '直连时 http 跳转三次 503，http 对照站不通',
+      () => both(only(HTTP_HOME, reply(503)), controlDown('cp.cloudflare.com')),
+      0,
+      [FAULT, /## http 自动转到 https\n[\s\S]*第 3 次.*网站服务器出错（503）/],
+      [/连不上|分不清/],
+      { mode: 'daily' },
+    ],
+    [
+      '本站 500 且全部对照站不通',
+      () => both(only('/', html(500, 'x')), controlsDown),
+      0,
+      [FAULT, /（500）/],
+    ],
+    [
+      '500 响应头后正文卡住',
+      () => only('/', { ...html(500, 'x'), stall: true }),
+      0,
+      [FAULT, /第 3 次.*网站服务器出错（500）/],
+      [/超时|没传完/],
+    ],
+    [
+      '500 响应头后正文卡住，Cloudflare 对照不通',
+      () => both(only('/', { ...html(500, 'x'), stall: true }), controlDown('www.cloudflare.com')),
+      0,
+      [FAULT, /（500）/],
+      [/没有应答|连不上/],
+    ],
+    [
+      '500 响应头后正文传一半断开，对照站全不通',
+      () => both(only('/', { ...html(500, 'x'), cut: true }), controlsDown),
+      0,
+      [FAULT, /（500）/],
+    ],
+    [
+      '200 响应头后正文卡住，对照站全不通',
+      () => both(only('/', { ...html(200, 'x'), stall: true }), controlsDown),
+      0,
+      [FAULT, /第 3 次.*收到了应答但内容没传完/],
+      [/没有应答|连不上/],
+      { env: { FAKE_PAGE_MS: '300' } },
+    ],
+    [
+      '导入接口正文传一半断开',
+      () => only(LICHESS, { ...imported(), cut: true }),
+      0,
+      [FAULT, /收到了应答但内容没传完/],
+      [],
+      { mode: 'daily' },
+    ],
+    [
+      '经 HTTP 代理时明文 http 收到 502，别的项正常',
+      () => both(only(HTTP_HOME, reply(502)), controlDown('cp.cloudflare.com')),
+      0,
+      [
+        /^# 巡检结果：http 自动转到 https三次都没完成，原因还不能确定\n/,
+        /原因不能确定：可能是本机代理，也可能是网站/,
+        /第 3 次.*应答 502，分不清是代理给的还是网站给的/,
+      ],
+      [/网站有故障/],
+      { mode: 'daily', env: () => proxy('HTTP_PROXY') },
+    ],
+    [
+      '经 HTTP 代理时明文 http 收到 503，本站和对照站都不通',
+      () => (url) => (url.href === HTTP_HOME ? reply(503) : 'drop'),
+      1,
+      [/^# 巡检结果：这次没查成\n/, /应答 503，分不清.*也打不开/],
+      [],
+      { mode: 'daily', env: () => proxy('HTTP_PROXY') },
+    ],
+
+    // 没真正复核的不算恢复
+    [
+      '先没取到对局，复查时样本没有对局',
+      () => then(LICHESS, source, importError(404, 'NO_GAMES')),
+      1,
+      [UNVERIFIED, /第 1 次.*没能从 Lichess 取到对局/, /第 2 次.*样本棋手近期没有对局/],
+      [/已恢复/],
+      { mode: 'daily' },
+    ],
+    [
+      '先平台限流，复查时本站限次',
+      () => then(LICHESS, limit, importError(429, 'RATE_LIMITED')),
+      1,
+      [UNVERIFIED, /第 1 次.*平台限流/, /第 2 次.*本站按访客限次拒绝/],
+      [/已恢复/],
+      { mode: 'daily' },
+    ],
+    [
+      '先找不到程序文件地址，复查时首页打不开',
+      () => then('/', html(200, page('/').replace(/<script.*?<\/script>/, '')), html(500, 'x')),
+      1,
+      [UNVERIFIED, /## www 上的程序文件（前面没过，这次没能复核）/, /首页里找不到程序文件的地址/],
+      [/已恢复/],
+      { mode: 'daily' },
+    ],
+    [
+      'www 程序文件一直坏，复查时首页打不开',
+      () =>
+        both(only(PROGRAM, reply(500)), (url, hit) =>
+          url.href === href('/') && hit > 1 ? html(500, 'x') : undefined,
+        ),
+      0,
+      [FAULT, /## www 上的程序文件\n[\s\S]*第 3 次.*（500）/],
+      [/已恢复/],
+      { mode: 'daily' },
+    ],
+
+    [
+      '先首页 500，复查时断网',
+      // 第 1 轮只有首页 500，其余照常；从第 2 次请求起首页和对照站全断
+      () => (url, hit) => {
+        if (url.href === href('/')) return hit === 1 ? html(500, 'x') : 'drop'
+        return /pawnhabit\.com$/.test(url.host) ? undefined : 'drop'
+      },
+      1,
+      [UNVERIFIED, /第 1 次.*（500）/, /第 3 次.*连不上/],
+      [/已恢复/],
+    ],
+    [
+      '导入接口出错且正文卡住',
+      () => only(LICHESS, { ...source, stall: true }),
+      0,
+      [FAULT, /本站的导入出错（502，内容没传完）/],
+      [],
+      { mode: 'daily' },
+    ],
+
+    // 标题按三轮的证据写
+    [
+      '导入接口先连不上，后两次没取到对局',
+      () => byRound(LICHESS, 'drop', source, source),
+      0,
+      [
+        /^# 巡检结果：Lichess 对局导入三次都没完成，原因还不能确定\n/,
+        /第 1 次.*连不上/,
+        /第 3 次.*没能从 Lichess 取到对局/,
+      ],
+      [/网站有故障/],
+      { mode: 'daily' },
+    ],
+    [
+      '一项连不上、一项平台限流',
+      () => both(only(CHESSCOM, 'drop'), only(LICHESS, limit)),
+      0,
+      [
+        /^# 巡检结果：Chess\.com 对局导入、Lichess 对局导入三次都没完成，原因还不能确定\n/,
+        /本机代理单独断开了它/,
+        /对方在限流/,
+      ],
+      [/网站有故障/],
+      { mode: 'daily' },
+    ],
+    [
+      '首页 500 加平台限流',
+      () => both(only('/', html(500, 'x')), only(LICHESS, limit)),
+      0,
+      [FAULT, /是本站的问题/, /对方在限流/],
+      [],
+      { mode: 'daily' },
+    ],
+  ]
+
+  for (const [name, make, exit, has, lacks = [], options = {}] of scenarios)
+    test(name, async (t) => {
+      const { mode = 'hourly', connect, env = {} } = options
+      fault = make()
+      connectStatus = connect
+      const { code, output } = await launch(t, mode, {
+        ...(connect && proxy('HTTPS_PROXY')),
+        ...(typeof env === 'function' ? env() : env),
+      })
+      assert.equal(code, exit, output)
+      for (const pattern of has) assert.match(output, pattern)
+      for (const pattern of lacks) assert.doesNotMatch(output, pattern)
+    })
+
+  test('www 程序文件复查用上一轮解析到的地址，真的重查通过才写已恢复', async (t) => {
+    fault = both(byRound(PROGRAM, reply(500)), (url, hit) =>
+      url.href === href('/') && hit > 1 ? html(500, 'x') : undefined,
+    )
+    const { code, output } = await launch(t, 'daily')
+    assert.equal(code, 1, output)
+    assert.match(output, /复查后已恢复：www 上的程序文件/)
+    assert.equal(at(PROGRAM), 2)
+    assert.equal(at('/'), 1)
+  })
+})
+
 describe('与源码一致', () => {
   test('请求标识里没有任何爬虫名字', () => {
     const source = read('apps/web/src/features/analytics/crawler-hits.ts')
@@ -682,6 +1012,10 @@ describe('与源码一致', () => {
     for (const [, name] of named.matchAll(/'([A-Za-z-]+)'/g))
       assert.ok(!USER_AGENT.toLowerCase().includes(name.toLowerCase()), name)
     assert.doesNotMatch(USER_AGENT, /bot|crawler|spider/i)
+  })
+
+  test('runbook 复核命令用的是巡检的请求标识', () => {
+    assert.ok(read('docs/runbooks/patrol.md').includes(`-A '${USER_AGENT}'`))
   })
 
   test('各公开页的大标题与页面源码一致：改标题时同时改 checks.project.mjs', () => {

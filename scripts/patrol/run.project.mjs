@@ -43,26 +43,35 @@ export function deployedIndexable(version, root = ROOT) {
 
 /**
  * GET 一次，不跟随跳转。有 HTTP_PROXY / HTTPS_PROXY 时走代理，没有就直连。
- * 不抛错：没拿到应答时返回 status 0；`refused` 表示代理明确拒绝了建立连接。
+ * 不抛错：没收到响应头时返回 status 0；`refused` 表示代理明确拒绝了建立连接。
+ * 收到响应头就保留状态码：正文卡住或中断时带 `incomplete`；状态码不是 `expect` 时不等正文。
+ * `proxied` 表示明文 http 请求经了代理，拿到的应答可能是代理给的。
  */
 export function requester(rewrite, signal) {
   const agents = {
     'http:': new http.Agent({ proxyEnv: process.env }),
     'https:': new https.Agent({ proxyEnv: process.env }),
   }
-  return (url, timeoutMs) =>
+  const httpProxy = Object.entries(process.env).some(
+    ([name, value]) => value && name.toLowerCase() === 'http_proxy',
+  )
+  return (url, timeoutMs, expect) =>
     new Promise((resolve) => {
       const target = new URL(rewrite(url))
       const timeout = AbortSignal.timeout(timeoutMs)
       const empty = { headers: {}, body: Buffer.alloc(0) }
+      const proxied = httpProxy && url.startsWith('http:')
+      let head
       const lost = (error) => {
         // 到总时限被取消的请求不算看到了什么：一直不返回，没查完的项就不会记成「连不上」
         if (signal.aborted) return
+        const code = error?.code ?? error?.name
+        if (head) return resolve({ ...empty, ...head, incomplete: true, code })
         resolve({
           ...empty,
           status: 0,
           timedOut: timeout.aborted,
-          code: error?.code ?? error?.name,
+          code,
           refused:
             error?.code === 'ERR_PROXY_TUNNEL' && error.statusCode >= 400 && error.statusCode < 500,
         })
@@ -79,18 +88,23 @@ export function requester(rewrite, signal) {
         },
         (response) => {
           const { statusCode: status, headersDistinct: headers } = response
+          head = { status, headers, proxied }
+          if (expect && status !== expect) {
+            resolve({ ...empty, ...head })
+            return request.destroy()
+          }
           const chunks = []
           let size = 0
           response.on('data', (chunk) => {
             size += chunk.length
             if (size <= MAX_BODY_BYTES) return chunks.push(chunk)
-            resolve({ ...empty, status, headers, tooBig: true })
+            resolve({ ...empty, ...head, tooBig: true })
             request.destroy()
           })
           response.on('error', lost)
           response.on('close', () => {
             if (!response.complete) return lost()
-            resolve({ status, headers, body: Buffer.concat(chunks) })
+            resolve({ ...head, body: Buffer.concat(chunks) })
           })
         },
       )
@@ -99,30 +113,43 @@ export function requester(rewrite, signal) {
     })
 }
 
+/** 这两种结果要靠对照站判断 */
+const NETWORK = ['unreached', 'unclear']
+
 /** 查一轮，结果边查边记进 `round`：到时限时已经看到的不丢。同一地址一轮只请求一次 */
-async function runRound(round, pending, { request, timeouts, indexableAt, notes }) {
+async function runRound(round, pending, { request, timeouts, indexableAt, notes, known }) {
   const seen = new Map()
-  const get = (url, timeoutMs = timeouts.page) => {
-    if (!seen.has(url)) seen.set(url, request(url, timeoutMs))
+  const get = (url, { expect, timeoutMs = timeouts.page } = {}) => {
+    if (!seen.has(url)) seen.set(url, request(url, timeoutMs, expect))
     return seen.get(url)
   }
   let mark
   const indexable = () => {
-    mark ??= get(`${SITE}/api/health`).then((response) => {
-      const value = indexableAt(healthBody(response)?.version)
-      if (value === undefined) notes.add('收录标记这次没查：读不到线上那一版代码里的开关。')
-      return value
-    })
+    // 读到过的开关留给后面的轮次：复查时读不到版本号，收录标记也照样能复核
+    mark ??=
+      known.indexable ??
+      get(`${SITE}/api/health`).then((response) => {
+        const value = indexableAt(healthBody(response)?.version)
+        if (value === undefined) notes.add('收录标记这次没查：读不到线上那一版代码里的开关。')
+        known.indexable = value
+        return value
+      })
     return mark
   }
+  let home
   await Promise.all(
     pending.map(async (check) => {
       const result = await check.run({ get, indexable, importTimeoutMs: timeouts.import })
       if (result?.note) notes.add(result.note)
-      round.results.set(check, result?.kind || result?.unchecked ? result : undefined)
+      // 分不清应答是代理还是本站给的时，顺带看本站别的页面通不通
+      if (result?.kind === 'unclear') home ??= get(`${SITE}/`, { expect: 200 })
+      const verified = !result?.kind && !result?.unchecked && !result?.skipped
+      round.results.set(check, verified ? undefined : result)
     }),
   )
-  if (![...round.results.values()].some((result) => result?.kind === 'unreached')) return
+  if (home) round.siteUp = (await home).status === 200
+  const lost = [...round.results.values()].some((result) => NETWORK.includes(result?.kind))
+  if (!lost) return
 
   const controls = await Promise.all(
     CONTROLS.map(async (control) => ({
@@ -141,7 +168,8 @@ async function runRound(round, pending, { request, timeouts, indexableAt, notes 
 
 const confirmed = (result, round) =>
   ['site', 'limit', 'source'].includes(result?.kind) ||
-  (result?.kind === 'unreached' &&
+  (result?.kind === 'unclear' && round.siteUp === true) ||
+  (NETWORK.includes(result?.kind) &&
     round.online === true &&
     (!result.plain || round.plainOnline === true))
 
@@ -154,67 +182,93 @@ function stamp(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock(date)} ${zone}`
 }
 
-/** 有过没通过或没查成记录的项，带上每一轮看到的 */
+/**
+ * 有过没通过或没查成记录的项，带上每一轮看到的。每项单独下结论：只有最后一次真的查过并通过才算恢复；
+ * 前面没过、后来没能真正复核的记「没复核」。
+ */
 function history(all, rounds) {
   return all.flatMap((check) => {
     const seen = rounds.flatMap((round, index) =>
       round.results.has(check) ? [{ round, index, result: round.results.get(check) }] : [],
     )
-    if (!seen.some(({ result }) => result)) return []
-    const last = seen.at(-1).result
-    const state = !last
+    if (!seen.some(({ result }) => result?.kind || result?.unchecked)) return []
+    const last = seen.at(-1)
+    const earlier = seen.slice(0, -1)
+    // 这次没下查询结果的（限次、没对局等），或前面确认没过、这次分不清的（断网、代理拒绝），都算没能复核
+    const unverified = last.result?.kind
+      ? !confirmed(last.result, last.round) &&
+        earlier.some(({ result, round }) => confirmed(result, round))
+      : earlier.some(({ result }) => result?.kind)
+    const state = !last.result
       ? '恢复'
-      : seen.length === ROUNDS && seen.every(({ result, round }) => confirmed(result, round))
-        ? '故障'
-        : '没查成'
+      : unverified
+        ? '没复核'
+        : seen.length === ROUNDS && seen.every(({ result, round }) => confirmed(result, round))
+          ? '故障'
+          : '没查成'
     return [{ check, seen, state }]
   })
 }
 
 /** 没连上又没能确认时，说明缺的是什么依据 */
 function doubt(result, round) {
-  if (result.kind !== 'unreached' || confirmed(result, round)) return ''
+  if (!NETWORK.includes(result.kind) || confirmed(result, round)) return ''
   if (round.online === undefined) return '；对照网站还没查完'
   return `；对照网站 ${round.unreachable.join('、')} 也打不开，分不清是本机网络还是网站`
 }
 
 const only = (entry, ...kinds) => entry.seen.every(({ result }) => kinds.includes(result?.kind))
+const NOT_VERIFIED = '前面没过，这次没能复核'
+
+/** 一项连续 3 次没过，按三次看到的归因；不是同一种情况就说原因还不能确定 */
+function cause(entry) {
+  if (only(entry, 'site')) return '三次都是本站的应答不对，是本站的问题。'
+  if (only(entry, 'unreached'))
+    return '这台电脑连不上本站，别的网站正常；可能是网站，也可能是本机代理单独断开了它。'
+  if (only(entry, 'limit')) return '这是对方在限流，不是本站坏了。'
+  if (only(entry, 'limit', 'source'))
+    return '可能是对方平台出问题，也可能是本站和它之间的网络，还不能确定。'
+  if (only(entry, 'unclear')) return '原因不能确定：可能是本机代理，也可能是网站。'
+  return '三次看到的不是同一种情况，原因还不能确定。'
+}
 
 function section(entry, { analysisOk }) {
   const { check, seen, state } = entry
-  const lines = [`## ${check.name}${state === '没查成' ? '（没能确认）' : ''}`]
-  if (only(entry, 'unreached', 'proxy'))
+  const suffix = { 没查成: '（没能确认）', 没复核: `（${NOT_VERIFIED}）` }[state] ?? ''
+  const lines = [`## ${check.name}${suffix}`]
+  if (only(entry, ...NETWORK, 'proxy'))
     lines.push(`如果是网站的问题，访客受的影响：${check.impact}`)
   else lines.push(`访客受什么影响：${check.impact}`)
   if (state === '故障') {
-    if (only(entry, 'unreached'))
-      lines.push('这台电脑连不上本站，别的网站正常；可能是网站，也可能是本机代理单独断开了它。')
-    else if (only(entry, 'limit')) lines.push('这是对方在限流，不是本站坏了。')
-    else if (only(entry, 'limit', 'source'))
-      lines.push('可能是对方平台出问题，也可能是本站和它之间的网络，还不能确定。')
+    lines.push(cause(entry))
     if (check.importer && analysisOk) lines.push('分析页正常，粘贴棋谱仍然可以用。')
   }
   for (const { round, index, result } of seen) {
-    const said = result ? `${result.seen ?? result.unchecked}${doubt(result, round)}` : '通过'
+    const said = result
+      ? `${result.seen ?? result.unchecked ?? result.skipped}${doubt(result, round)}`
+      : '通过'
     lines.push(`- 第 ${index + 1} 次（${clock(round.at)}）：${said}`)
   }
   lines.push(`复核地址：${check.url}`)
   return lines.join('\n')
 }
 
-function title(result, faults) {
+/** 总标题只在至少一项三次都是本站应答错误时才说「网站有故障」 */
+function title(result, open) {
   if (result === '超时') return '巡检超时，没能确认网站状态'
-  if (result === '没查成') return '这次没查成'
   if (result === '正常') return '网站正常'
+  if (result === '没查成')
+    return open.every((entry) => entry.state === '没复核') ? NOT_VERIFIED : '这次没查成'
+  const faults = open.filter((entry) => entry.state === '故障')
+  if (faults.some((entry) => only(entry, 'site'))) return '网站有故障'
   const all = (...kinds) => faults.every((entry) => only(entry, ...kinds))
   if (all('unreached')) return '这台电脑连不上本站'
   if (all('limit')) return '对局平台在限流，按用户名导入暂时用不了'
   if (all('limit', 'source')) return '没能从对局平台取到对局'
-  return '网站有故障'
+  return `${faults.map((entry) => entry.check.name).join('、')}三次都没完成，原因还不能确定`
 }
 
 function report({ result, mode, at, entries, notes, since }) {
-  const faults = entries.filter((entry) => entry.state === '故障')
   const open = entries.filter((entry) => entry.state !== '恢复')
   const recovered = entries.filter((entry) => entry.state === '恢复')
   const analysisOk = !open.some((entry) => entry.check.analysis)
@@ -229,7 +283,7 @@ function report({ result, mode, at, entries, notes, since }) {
     }`,
   }[result]
   return [
-    `# 巡检结果：${title(result, faults)}`,
+    `# 巡检结果：${title(result, open)}`,
     `入口：${MODE_NAMES[mode]}（${mode}）\n时间：${stamp(at)}（本机时间）`,
     lead,
     ...open.map((entry) => section(entry, { analysisOk })),
@@ -295,7 +349,8 @@ export async function patrol(
   const timer = setTimeout(() => stop.abort(), totalMs)
   const expired = new Promise((resolve) => stop.signal.addEventListener('abort', () => resolve()))
   const notes = new Set()
-  const context = { request: requester(rewrite, stop.signal), timeouts, indexableAt, notes }
+  const request = requester(rewrite, stop.signal)
+  const context = { request, timeouts, indexableAt, notes, known: {} }
 
   const all = checks(mode)
   const rounds = []
@@ -319,7 +374,7 @@ export async function patrol(
     ? '超时'
     : entries.some((entry) => entry.state === '故障')
       ? '故障'
-      : entries.some((entry) => entry.state === '没查成')
+      : entries.some((entry) => entry.state === '没查成' || entry.state === '没复核')
         ? '没查成'
         : '正常'
 
