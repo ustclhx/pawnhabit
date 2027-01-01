@@ -10,9 +10,9 @@ import {
 } from '../analysis/analyze.ts'
 import { type Context, type Habit, mistakeFacts } from '../facts/facts.ts'
 import type { GameMove, ParsedGame, Side } from '../game/pgn.ts'
+import { MIN_WIN } from '../limits.ts'
 
-/** 走之前胜率低于这个值的不计：已经输定的局面里，怎么走都说明不了习惯 */
-export const MIN_WIN = 15
+export { MIN_WIN }
 
 export interface ScannedMistake {
   readonly refined: RefinedMove

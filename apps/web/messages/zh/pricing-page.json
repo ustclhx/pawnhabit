@@ -74,7 +74,7 @@
   "pricing_preview_title": "暂定价格",
   "pricing_preview_subtitle": "PawnHabit 目前免费，不用注册。",
   "pricing_preview_notice_title": "尚未开放购买",
-  "pricing_preview_notice_desc": "目前没有每日限额。下面的价格和免费版限额都还是计划，付费套餐开放前可能调整。",
+  "pricing_preview_notice_desc": "目前分析多少盘都不限。按用户名获取对局有短时间内的次数限制，受限时请等几分钟，或直接粘贴棋谱（PGN）。下面的价格和免费版限额还在计划中，付费套餐开放前可能调整。",
   "pricing_preview_note_once": "一次性付款",
   "pricing_preview_note_monthly": "按月计费"
 }

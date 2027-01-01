@@ -9,12 +9,12 @@ import {
 } from '../analysis/analyze.ts'
 import { mistakeFacts } from '../facts/facts.ts'
 import type { GameMove, ParsedGame } from '../game/pgn.ts'
+import { MAX_EVIDENCE, PUZZLE_GAP, PUZZLES } from '../limits.ts'
 import { MIN_WIN } from './scan.ts'
 import type { HabitTotal, ScannedGames } from './verdict.ts'
 
-export const PUZZLES = 5
-/** 最好的走法要比第二好的强这么多，答案才唯一到能当题 */
-export const PUZZLE_GAP = 15
+export { PUZZLE_GAP }
+
 /** 分差离门槛这么近时，换更大的算力再确认一次 */
 const NEAR_GAP = 5
 /** 最多精算几步：找不满 5 题时到此为止 */
@@ -94,8 +94,6 @@ export async function confirmTop(
   signal.throwIfAborted()
   return confirmed
 }
-
-const MAX_EVIDENCE = 5
 
 /** 给人看的证据：不同对局，从重到轻。精算前先用快扫的结果 */
 export function evidenceOf(top: HabitTotal, confirmed: readonly Confirmed[] | null): Confirmed[] {

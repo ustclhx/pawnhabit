@@ -1,8 +1,9 @@
 import type { Habit } from '../facts/facts.ts'
+import { MIN_GAMES } from '../limits.ts'
 import { MIN_WIN, type ScannedMistake } from './scan.ts'
 
-/** 少于这么多盘出现就不下结论 */
-export const MIN_GAMES = 4
+export { MIN_GAMES }
+
 /** 前两名差距小于这个比例算接近 */
 const CLOSE_GAP = 0.15
 

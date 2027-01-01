@@ -92,7 +92,7 @@
   "pricing_preview_title": "Planned pricing",
   "pricing_preview_subtitle": "PawnHabit is free today. No signup required.",
   "pricing_preview_notice_title": "Not open for purchase yet",
-  "pricing_preview_notice_desc": "There is no daily limit today. The prices and free-plan limits below are planned and may change before paid plans open.",
+  "pricing_preview_notice_desc": "For now, you can analyze as many games as you want. Getting games by username has a short-term request limit. If you reach it, wait a few minutes or paste a PGN. The prices and free-plan limits below are planned and may change before paid plans open.",
   "pricing_preview_note_once": "One-time payment",
   "pricing_preview_note_monthly": "Billed monthly"
 }

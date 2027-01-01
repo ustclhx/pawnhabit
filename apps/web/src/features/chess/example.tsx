@@ -2,10 +2,10 @@ import type { ReactNode } from 'react'
 import exampleBoard from './board/example-board.webp?no-inline'
 import { ROOK_SAMPLE } from './samples.ts'
 
-export function HomeSection({ title, children }: { title: string; children: ReactNode }) {
+export function HomeSection({ title, children }: { title: ReactNode; children: ReactNode }) {
   return (
     <section className="grid gap-6">
-      <h2 className="font-semibold text-heading-lg">{title}</h2>
+      <h2 className="text-balance font-semibold text-heading-lg">{title}</h2>
       {children}
     </section>
   )

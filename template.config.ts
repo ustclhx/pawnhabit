@@ -11,7 +11,7 @@ export default defineTemplateConfig({
     name: 'PawnHabit',
     url: 'https://pawnhabit.com',
     supportEmail: 'support@pawnhabit.com',
-    sameAs: [],
+    sameAs: ['https://github.com/ustclhx/pawnhabit'],
   },
   shareCards: { defaultTtlDays: 90 },
   i18n: { enabled: false, locales: ['en', 'zh'], defaultLocale: 'en' },

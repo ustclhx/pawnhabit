@@ -1,12 +1,12 @@
 import { ANALYSIS_VERSION, type AnalysisEngine } from '../analysis/analyze.ts'
 import { RULES_VERSION } from '../facts/facts.ts'
+import { FIRST_LOOK } from '../limits.ts'
 import { gameOf, type ReportGame } from './games.ts'
 import { type Confirmed, confirmTop } from './puzzles.ts'
 import { type GameScan, scanGame } from './scan.ts'
 import { type ScannedGames, type Verdict, verdict } from './verdict.ts'
 
-/** 满这么多盘先给初判 */
-export const FIRST_LOOK = 10
+export { FIRST_LOOK }
 
 /** 报告里存着按规则归好的类，所以算力或规则变了都要重算；单盘只存引擎结果，不受规则影响 */
 export const REPORT_VERSION = `rules-${RULES_VERSION}:${ANALYSIS_VERSION}`
