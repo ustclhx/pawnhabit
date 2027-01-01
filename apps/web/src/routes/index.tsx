@@ -1,7 +1,8 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
+import { HOME_FAQ } from '../features/chess/home-guide.ts'
 import { HomePage } from '../features/chess/home-page.tsx'
 import { originFromMatches, pageHead, staticPage } from '../features/seo/metadata.ts'
-import { organizationData, websiteData } from '../features/seo/structured-data.ts'
+import { faqData, organizationData, websiteData } from '../features/seo/structured-data.ts'
 import { getLocale } from '../paraglide/runtime.js'
 import { templateConfig } from '../server/template-config.ts'
 
@@ -15,6 +16,7 @@ export const Route = createFileRoute('/')({
       ? pageHead(staticPage('/', getLocale()), originFromMatches(matches), [
           organizationData(originFromMatches(matches)),
           websiteData(originFromMatches(matches)),
+          faqData(HOME_FAQ),
         ])
       : {},
   component: HomePage,

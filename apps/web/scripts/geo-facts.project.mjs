@@ -21,7 +21,16 @@ const REFUND = ['PawnHabit', 'support@pawnhabit.com', 'does not sell anything']
 export const PROJECT_GEO_FACTS = {
   '/': [
     'Free Chess Analyzer',
-    'plain-English mistake cards for players rated 800–1600',
+    'Analyze finished Chess.com and Lichess games in your browser with Stockfish 19 and get plain-English mistake cards for players rated 800–1600, free and with no signup.',
+    'PawnHabit is a free chess analyzer for players rated 800–1600',
+    'up to 8 key mistakes',
+    'more than 5 points below the best move’s',
+    'at least 4 different games',
+    'pick up to 5 positions',
+    'Only standard chess works',
+    'about 1.8 MB',
+    'A PGN you paste stays in your browser',
+    'free today, with no daily limit and no signup',
     'Stockfish 19 runs inside your browser',
     '$0',
     '$6.99',

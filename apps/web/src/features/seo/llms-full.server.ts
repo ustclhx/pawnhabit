@@ -16,6 +16,7 @@ import {
 } from '../chess/copy.ts'
 import { ENGINE_RELEASE } from '../chess/engine/release.ts'
 import { HABITS } from '../chess/habits.ts'
+import { homeGuideMarkdown } from '../chess/home-guide.ts'
 import packages from '../chess/licenses/browser-packages.json'
 import { CHESS_PAGES } from '../chess/pages.ts'
 import { PLAN_FEATURES, PLAN_NOTE, PLANS } from '../chess/plans.ts'
@@ -37,6 +38,7 @@ function pageBodies(locale: string): Record<string, string> {
       habits,
       `## ${HOW_IT_WORKS_TITLE}`,
       list(HOW_IT_WORKS),
+      homeGuideMarkdown(),
       DISCLAIMER,
     ),
     '/pricing': paragraphs(

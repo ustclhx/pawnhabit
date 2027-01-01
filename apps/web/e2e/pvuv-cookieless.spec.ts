@@ -176,6 +176,8 @@ test('填用户名、粘贴棋谱、页面报错后，上报里没有它们', as
   await counting(pvuv)
   await page.locator('input[name="username"]').fill(PLAYER)
   await page.locator('button[name="platform"]').first().click()
+  // 提交后换到复盘页：等只有那一页才有的面包屑出现再填，否则棋谱会填进正要换掉的首页表单
+  await expect(page.locator('main nav').first()).toBeVisible()
   // 对局列表这类按钮的文字里有棋手名；报错也可能夹带输入
   await page.evaluate(
     ({ player, pgn }) => {
