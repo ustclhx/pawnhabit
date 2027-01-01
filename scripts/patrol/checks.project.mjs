@@ -43,7 +43,8 @@ const wrong = (seen, detail) => ({ kind: 'site', seen, detail })
 /** 没拿到本站的应答、或分不清是不是本站给的时说明是哪一种；拿到了返回 undefined */
 function notReached(url, response) {
   const plain = url.startsWith('http:')
-  if (response.refused || response.status === 407)
+  // 代理自己给的 407 只会出现在经代理的明文 http 上：https 的拒绝发生在建立通道时
+  if (response.refused || (response.proxied && response.status === 407))
     return { kind: 'proxy', seen: '本机的代理拒绝了这次连接', detail: response.code ?? '407' }
   if (response.status === 0)
     return {

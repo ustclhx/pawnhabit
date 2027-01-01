@@ -325,14 +325,6 @@ describe('没连上本站', () => {
     assert.equal((await run('daily')).code, EXIT.quiet)
   })
 
-  test('代理要求认证（407）：没查成', async () => {
-    fault = (url) => (/pawnhabit\.com$/.test(url.host) ? reply(407) : undefined)
-    const { code, result, report } = await run('hourly')
-    assert.equal(code, EXIT.quiet)
-    assert.equal(result, '没查成')
-    assert.match(report, /代理拒绝了这次连接/)
-  })
-
   test('建立通道时代理明确拒绝与连不上目标分开', async () => {
     let status
     const proxy = createServer()
@@ -883,6 +875,22 @@ process.stdout.write('', () => process.exit(code))
       [/^# 巡检结果：这次没查成\n/, /应答 503，分不清.*也打不开/],
       [],
       { mode: 'daily', env: () => proxy('HTTP_PROXY') },
+    ],
+
+    [
+      '经 HTTP 代理时明文 http 被代理要求认证（407）',
+      () => only(HTTP_HOME, reply(407)),
+      1,
+      [/^# 巡检结果：这次没查成\n/, /代理拒绝了这次连接/],
+      [],
+      { mode: 'daily', env: () => proxy('HTTP_PROXY') },
+    ],
+    [
+      '直连时收到 407：是本站给的应答',
+      () => both(only('/', reply(407)), controlsDown),
+      0,
+      [FAULT, /应答不对（407，应为 200）/],
+      [/代理/],
     ],
 
     // 没真正复核的不算恢复

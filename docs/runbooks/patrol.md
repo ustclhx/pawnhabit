@@ -73,8 +73,8 @@ orca automations create --name "PawnHabit 每日巡检" --bot <bot> --agent clau
    /bin/sh '<仓库>/scripts/patrol/patrol.project.sh' daily '<node>'; echo $?
    ```
 
-2. 再等定时任务自己触发一次，确认 `'<仓库>/test-results/patrol/patrol.log'` 里多出一行对应入口的记录。
-   没有多出：检查那条任务里的两个路径。
+2. 再等定时任务自己触发一次，确认 `<仓库>/test-results/patrol/patrol.log` 在手动那一行之后又多出一行对应入口的
+   记录。没有多出：检查那条任务里的两个路径。
 
 ## 被唤醒后
 
