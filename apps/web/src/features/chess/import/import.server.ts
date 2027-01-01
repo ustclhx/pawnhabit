@@ -9,6 +9,7 @@ import {
 import { AppError } from '@pawnhabit/shared'
 import type { WebRuntime } from '../../../server/runtime.ts'
 import type { Platform } from '../game/pgn.ts'
+import { CHESS_COM_MONTHS, REPORT_GAMES } from '../limits.ts'
 import { type ImportedGame, type ImportResponse, isPlatform, PLATFORM_NAMES } from './games.ts'
 import {
   CLEANUP_MS,
@@ -19,10 +20,8 @@ import {
 } from './queue.server.ts'
 
 /** 一次给最近几盘：30 局体检要用满 */
-export const GAME_LIMIT = 30
+export const GAME_LIMIT = REPORT_GAMES
 const REQUEST_TIMEOUT_MS = 15_000
-/** Chess.com 最多要三个请求：月份清单、本月、上月 */
-const MAX_REQUESTS = 3
 /** 正文上限：40 盘带棋钟的棋谱不到 1 MB，一个月的全部对局也远不到这个数 */
 const MAX_BODY_BYTES = 20_000_000
 const MIN_COOLDOWN_SECONDS = 60
@@ -285,7 +284,7 @@ async function chessComGames(
   // 只取月份，地址自己拼：不按对方给的地址发请求
   const months = archives
     .flatMap((url) => /\/games\/(\d{4}\/\d{2})$/.exec(url)?.[1] ?? [])
-    .slice(1 - MAX_REQUESTS)
+    .slice(-CHESS_COM_MONTHS)
     .reverse()
   const found: ImportedGame[] = []
   for (const month of months) {

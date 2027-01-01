@@ -1,4 +1,5 @@
 import type { SeoPage } from '../seo/metadata.ts'
+import { LESSONS, PUZZLES, REPORT_GAMES } from './limits.ts'
 
 type ChessPage = Omit<SeoPage, 'locale'> & { readonly h1: string }
 
@@ -9,8 +10,7 @@ export const CHESS_PAGES = {
     h1: 'Game Analysis',
     title: 'Free Chess Game Analysis',
     titleMain: 'Game analysis',
-    description:
-      'Paste a PGN or enter a Chess.com or Lichess username. See your win chances move by move and plain-English cards for up to 8 key mistakes.',
+    description: `Paste a PGN or enter a Chess.com or Lichess username. See your win chances move by move and plain-English cards for up to ${LESSONS} key mistakes.`,
     parent: '/',
   },
   weakness: {
@@ -18,8 +18,7 @@ export const CHESS_PAGES = {
     h1: '30-Game Report',
     title: 'Chess Weakness Report From Your Last 30 Games',
     titleMain: '30-game report',
-    description:
-      'Find the one mistake that costs you the most across your last 30 games, with the games that show it.',
+    description: `Find the one habit that costs you the most across up to ${REPORT_GAMES} of your games, with the games that show it.`,
     parent: '/',
   },
   puzzles: {
@@ -27,7 +26,7 @@ export const CHESS_PAGES = {
     h1: 'Practice Puzzles',
     title: 'Blunder Puzzles From Your Own Games',
     titleMain: 'Practice puzzles',
-    description: 'Replay up to 5 positions from your own games and find the move you missed.',
+    description: `Replay up to ${PUZZLES} positions from your own games and find the move you missed.`,
     parent: '/',
   },
   licenses: {

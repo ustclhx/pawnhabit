@@ -2,6 +2,7 @@ import { Chess } from 'chess.js'
 import type { EvaluateRequest, Evaluation } from '../engine/client.ts'
 import type { EngineLine, EngineScore } from '../engine/uci.ts'
 import type { GameMove, ParsedGame, Side } from '../game/pgn.ts'
+import { MISTAKE_LOSS } from '../limits.ts'
 
 /** 单局两段计算的算力。节点数与时间上限先到先停：慢手机由时间上限兜住总耗时 */
 export const BUDGET = {
@@ -25,8 +26,7 @@ export const BUDGET = {
 /** 算力或算法变了就作废本地缓存的旧结果 */
 export const ANALYSIS_VERSION = `3:${JSON.stringify(BUDGET)}`
 
-/** 比最好的走法差这么多（百分点）以内都算好棋，超过才算失误。找失误与判题用同一条线 */
-export const MISTAKE_LOSS = 5
+export { MISTAKE_LOSS }
 export const isMistake = (loss: number) => loss > MISTAKE_LOSS
 /** 保存的变化最长几个半回合 */
 const LINE_PLIES = 8
