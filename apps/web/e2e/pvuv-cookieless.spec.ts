@@ -13,7 +13,7 @@ const PGN = readFileSync(
   new URL('../src/features/chess/data/sample-1-800-1100.pgn', import.meta.url),
   'utf8',
 )
-/** 真实 f.js 最多攒 3 秒才发 */
+/** 真实 f.js 最多攒 3 秒才发，出错后 4 秒重发 */
 const REPORT = { timeout: 15_000 }
 
 const script = (page: Page) => page.locator('script[src="https://www.pvuv.ai/f.js"]')
@@ -28,6 +28,21 @@ function externalHosts(page: Page) {
     if (/^https?:$/.test(protocol) && hostname !== 'localhost') hosts.add(hostname)
   })
   return hosts
+}
+
+type Pvuv = Awaited<ReturnType<typeof interceptPvuv>>
+const views = (pvuv: Pvuv) =>
+  pvuv
+    .reports()
+    .filter(({ e }) => e === 'pageview')
+    .map(({ u, r }) => [u, r])
+/** 统计脚本已经开始工作：第一次浏览发出来了 */
+const counting = (pvuv: Pvuv) => expect.poll(() => views(pvuv).length, REPORT).toBeGreaterThan(0)
+
+/** 统计写进本机的键；路由自己记的滚动位置除外，主题选择只在访客点过之后才存 */
+const storedKeys = async (page: Page) => {
+  const { cookie, keys } = await stored(page)
+  return [cookie, ...keys.filter((key) => !key.startsWith('tsr-scroll'))].filter(Boolean)
 }
 
 const stored = (page: Page) =>
@@ -48,34 +63,102 @@ for (const path of ['/', '/chess-review', '/pricing', '/legal/privacy', '/not-a-
     await expect(script(page)).toHaveAttribute('data-site', PVUV_E2E_SITE)
     await expect.poll(() => pvuv.reports().length, REPORT).toBeGreaterThan(0)
     expect(pvuv.reports().filter(({ e }) => e === 'pageview')).toHaveLength(1)
-    expect(new URL(pvuv.reports()[0]?.u ?? '')).toMatchObject({ pathname: path, search: '' })
+    expect(new URL(pvuv.reports()[0]?.u ?? '')).toMatchObject({
+      pathname: path === '/not-a-page' ? '/404' : path,
+      search: '',
+      hash: '',
+    })
     expect([...hosts].sort()).toEqual(['in.pvuv.ai', 'www.pvuv.ai'])
     expect(await context.cookies()).toEqual([])
-    // 主题选择只在访客点过之后才存；路由自己记的滚动位置除外
-    const { cookie, keys } = await stored(page)
-    expect(cookie).toBe('')
-    expect(keys.filter((key) => !key.startsWith('tsr-scroll'))).toEqual([])
+    expect(await storedKeys(page)).toEqual([])
     expect(new URL(page.url()).search).toBe(`?username=${PLAYER}`)
   })
 
-test('站内跳转只加载一次脚本，每页各计一次', async ({ page, context }) => {
+test('站内跳转只加载一次脚本，每页各计一次，也不写本机存储', async ({ page, context }) => {
   const pvuv = await interceptPvuv(context)
   await page.goto('/')
   await hydrated(page)
-  await settled(page)
+  await counting(pvuv)
   for (const path of ['/pricing', '/legal/privacy', '/']) {
     await page.locator(`a[href="${path}"]`).first().click()
     await expect(page).toHaveURL((url) => url.pathname === path)
     await settled(page)
   }
-  const views = () =>
-    pvuv
-      .reports()
-      .filter(({ e }) => e === 'pageview')
-      .map(({ u }) => new URL(u).pathname)
-  await expect.poll(views, REPORT).toEqual(['/', '/pricing', '/legal/privacy', '/'])
+  const paths = () => views(pvuv).map(([u]) => new URL(String(u)).pathname)
+  await expect.poll(paths, REPORT).toHaveLength(4)
   expect(pvuv.scripts()).toBe(1)
   await expect(script(page)).toHaveCount(1)
+  expect(await context.cookies()).toEqual([])
+  expect(await storedKeys(page)).toEqual([])
+})
+
+for (const start of [
+  `/?username=${PLAYER}&utm_source=${PLAYER}&utm_campaign=${PLAYER}`,
+  `/${PLAYER}`,
+])
+  test(`从 ${start} 跳到定价页，当前地址、来源、离页与重发都不带原地址`, async ({
+    page,
+    context,
+  }) => {
+    const pvuv = await interceptPvuv(context, { failFirst: true })
+    await page.goto(start)
+    await hydrated(page)
+    await counting(pvuv)
+    // 第一次上报失败，等它重发
+    await expect.poll(() => views(pvuv).length, REPORT).toBeGreaterThan(1)
+    await page.locator('a[href="/pricing"]').first().click()
+    await settled(page)
+    const { origin } = new URL(page.url())
+    const from = start.startsWith('/?') ? `${origin}/` : `${origin}/404`
+    const last = () => pvuv.reports().find(({ u }) => u === `${origin}/pricing`)?.r
+    await expect.poll(last, REPORT).toBe(from)
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+    await expect.poll(() => pvuv.reports().map(({ e }) => e), REPORT).toContain('page_leave')
+    expect(pvuv.bodies.join().toLowerCase()).not.toContain(PLAYER.toLowerCase())
+  })
+
+test.describe('访客自己选择不被统计', () => {
+  const marker = (page: Page) => page.evaluate(() => localStorage.getItem('pvuv_ignore'))
+
+  for (const path of ['/', '/not-a-page'])
+    test(`打开 ${path}#pvuv-ignore 只存一个退出标记，不再上报；#pvuv-track 删掉它`, async ({
+      page,
+      context,
+    }) => {
+      const pvuv = await interceptPvuv(context)
+      await page.goto(`${path}#pvuv-ignore`)
+      await hydrated(page)
+      await expect.poll(() => marker(page), REPORT).toBe('true')
+      expect(await storedKeys(page)).toEqual(['pvuv_ignore'])
+      await page.locator('a[href="/pricing"]').first().click()
+      await settled(page)
+      // 真实脚本攒批 3 秒，等过这段时间仍没有上报
+      await page.waitForTimeout(4_000)
+      expect(pvuv.bodies).toEqual([])
+      expect(await storedKeys(page)).toEqual(['pvuv_ignore'])
+      expect(await context.cookies()).toEqual([])
+
+      await page.goto('/#pvuv-track')
+      await hydrated(page)
+      await counting(pvuv)
+      expect(await storedKeys(page)).toEqual([])
+    })
+
+  test('隐私政策里的链接能退出统计，也能恢复', async ({ page, context }) => {
+    const pvuv = await interceptPvuv(context)
+    await page.goto('/legal/privacy')
+    await hydrated(page)
+    await counting(pvuv)
+    expect(await storedKeys(page)).toEqual([])
+    await page.locator('a[href="/#pvuv-ignore"]').click()
+    await expect.poll(() => marker(page), REPORT).toBe('true')
+    expect(await storedKeys(page)).toEqual(['pvuv_ignore'])
+    expect(pvuv.bodies.join()).not.toContain('pvuv-ignore')
+    await page.goto('/legal/privacy')
+    await hydrated(page)
+    await page.locator('a[href="/#pvuv-track"]').click()
+    await expect.poll(() => marker(page), REPORT).toBeNull()
+  })
 })
 
 test('填用户名、粘贴棋谱、页面报错后，上报里没有它们', async ({ page, context }) => {
@@ -85,7 +168,7 @@ test('填用户名、粘贴棋谱、页面报错后，上报里没有它们', as
   )
   await page.goto('/')
   await hydrated(page)
-  await settled(page)
+  await counting(pvuv)
   await page.locator('input[name="username"]').fill(PLAYER)
   await page.locator('button[name="platform"]').first().click()
   // 对局列表这类按钮的文字里有棋手名；报错也可能夹带输入
@@ -124,6 +207,11 @@ test('填用户名、粘贴棋谱、页面报错后，上报里没有它们', as
   expect(secrets.length).toBeGreaterThan(3)
   for (const secret of secrets) expect(sent).not.toContain(secret?.toLowerCase())
   expect((await context.cookies()).map(({ name }) => name)).toEqual([])
+  // 访客与会话编号、表单标识、按钮文字、报错原文都不在报文里
+  for (const report of pvuv.reports()) {
+    for (const field of ['vid', 'sid', 'uid', 'ft']) expect(report).not.toHaveProperty(field)
+    expect(Object.keys(report.p ?? {}).filter((key) => key !== 'mm')).toEqual([])
+  }
 })
 
 test('浏览器要求不跟踪时不加载、不上报', async ({ page, context }) => {

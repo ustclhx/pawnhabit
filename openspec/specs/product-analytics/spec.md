@@ -116,7 +116,7 @@
 - **THEN** 任何访问域名的页面都上报到 `acme`，行为与引入映射前一致
 
 ### Requirement: 分析工具单选
-模板配置 SHALL 用单一开关选择产品分析工具，取值为 `plausible`、`posthog`、`pvuv` 或关闭，默认 `plausible`。关闭后 MUST NOT 写归因 Cookie、记录归因或上报事件。取 `pvuv` 时只有 pvuv 页面统计：对所有访客 MUST NOT 写 Cookie 或本机存储，MUST NOT 记录归因或上报产品事件。
+模板配置 SHALL 用单一开关选择产品分析工具，取值为 `plausible`、`posthog`、`pvuv` 或关闭，默认 `plausible`。关闭后 MUST NOT 写归因 Cookie、记录归因或上报事件。取 `pvuv` 时只有 pvuv 页面统计：对所有访客 MUST NOT 写 Cookie 或本机存储（访客自己用 `#pvuv-ignore` 退出统计时存的那一个标记除外），MUST NOT 记录归因或上报产品事件；上报 MUST 只含固定清单内的事件与字段，不在公开页面清单里的本站地址一律记成 `/404`。
 
 #### Scenario: 长期词站关闭
 - **WHEN** `features.analytics` 为 `false`

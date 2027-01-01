@@ -1,4 +1,4 @@
-import { resolvePlausibleSite } from '@pawnhabit/config'
+import { clarityEnabled, resolvePlausibleSite } from '@pawnhabit/config'
 import {
   analyticsDevice,
   analyticsProps,
@@ -108,9 +108,8 @@ function loadPlausible(scriptUrl: string, domain: string) {
  * 这一步只影响主动开启 Clarity 的站点。站内进入公开页面里带令牌的地址时不刷新，由 clarity-gate.ts 就地停掉。
  */
 export function startClarity(pathname: string) {
-  if (!CLARITY_BUNDLED) return
+  if (!CLARITY_BUNDLED || !clarityEnabled(templateConfig)) return
   const id = templateConfig.analytics.clarityProjectId.trim()
-  if (!id || !/^[a-z0-9]+$/i.test(id)) return
   const loaded = Boolean(document.getElementById(CLARITY_SCRIPT_ID))
   if (isAppAreaPath(pathname)) {
     if (loaded) window.location.reload()

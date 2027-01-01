@@ -8,6 +8,7 @@ import { type PvuvSite, resolvePlausibleSite } from '@pawnhabit/config/analytics
  * （content/legal 的 privacy，各语言）一致，增减时一起改。做法见 docs/analytics.md §8「服务端爬虫上报」。
  *
  * 模块要保持轻量，每个页面都会加载它；页面清单与站点在构建时算好（front/config.project.ts）。
+ * {@link reportedPage} 也给浏览器的页面统计用（pvuv-only.ts）。
  */
 const API_ORIGIN = 'https://api.pvuv.ai'
 
@@ -62,6 +63,8 @@ export function reportCrawlerHit(
   waitUntil(
     fetch(`${API_ORIGIN}/v1/sites/${encodeURIComponent(siteId)}/crawler_hits`, {
       method: 'POST',
+      // 不跟随跳转：请求里有令牌与爬虫的 IP，不能转给别的地址
+      redirect: 'manual',
       headers: { authorization: `Bearer ${token.trim()}`, 'content-type': 'application/json' },
       body: JSON.stringify({ hits: [hit] }),
       signal: AbortSignal.timeout(TIMEOUT_MS),

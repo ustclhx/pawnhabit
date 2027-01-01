@@ -4,7 +4,7 @@
 // 用法：node --experimental-strip-types scripts/build-front.ts（所选环境与 vite build 相同：CLOUDFLARE_ENV）
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { plausibleSite, pvuvSite } from '@pawnhabit/config/analytics'
+import { clarityEnabled, plausibleSite, pvuvSite } from '@pawnhabit/config/analytics'
 import { type BuildResult, build } from 'esbuild'
 import { type Unstable_Config, unstable_readConfig } from 'wrangler'
 import { mainBindingProblem } from '../../../scripts/deploy/front-binding.mjs'
@@ -17,6 +17,7 @@ import type { FrontSecurity } from '../src/security-headers.ts'
 import { resolveAppVersion, VERSION_RECORD, versionRecord } from './app-version.ts'
 import { DEMO_MARKER } from './check-demo-artifact.mjs'
 import { localDemoUrl } from './local-demo-build.mjs'
+import { assertPublicPages } from './public-pages.ts'
 
 const path = (file: string) => fileURLToPath(new URL(file, import.meta.url))
 
@@ -30,7 +31,7 @@ export function frontSecurity(
   return {
     r2AccountId: vars.R2_ACCOUNT_ID,
     analyticsOrigin: plausibleSite(config.features.analytics, vars)?.origin,
-    clarity: Boolean(config.analytics.clarityProjectId.trim()),
+    clarity: clarityEnabled(config),
     pvuv: pvuvSite(config.features.analytics, vars) !== null,
     privatePaths: localizedPrivatePaths(config.i18n),
   }
@@ -122,13 +123,16 @@ export async function buildFront(output: string) {
   writeFileSync(headers, staticHeaders(readFileSync(headers, 'utf8'), SITE_INDEXABLE))
   const vars = main.vars as Record<string, string | undefined>
   const version = resolveAppVersion()
+  const project = projectFrontConfig({
+    vars,
+    config: templateConfig,
+    prerendered: prerenderedPages(path(`../${output}/client`)),
+  })
+  // 本地演示关掉了统计，产物与正式配置不同
+  if (!localDemoUrl()) assertPublicPages(templateConfig, project.crawlers.pages)
   await bundleFront({
     security: frontSecurity(vars),
-    project: projectFrontConfig({
-      vars,
-      config: templateConfig,
-      prerendered: prerenderedPages(path(`../${output}/client`)),
-    }),
+    project,
     version,
     outfile: `${out}/index.js`,
     // 前置没有演示代码，标记单独写上，发布脚本才认得出

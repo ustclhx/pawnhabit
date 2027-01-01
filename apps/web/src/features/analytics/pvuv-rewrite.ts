@@ -69,8 +69,6 @@ export interface PvuvRewriteOptions {
   readonly pathFields?: readonly string[]
   /** 出现地址类值时只删该字段的已知字段（点路径，含其下的嵌套），默认 {@link PVUV_SOFT_FIELDS} */
   readonly softFields?: readonly string[]
-  /** 一律删除的字段（点路径），不看内容也不计入丢弃；默认没有 */
-  readonly omitFields?: readonly string[]
   /** 顶层字段名白名单，默认 {@link PVUV_KNOWN_FIELDS}；传 false 关闭（不认识的字段按第 4 类处理） */
   readonly knownFields?: readonly string[] | false
   /** 应用区路径前缀：只保留前缀本身，默认 {@link PVUV_APP_AREA_PREFIXES} */
@@ -95,12 +93,6 @@ export const PVUV_PATH_FIELDS = ['p.landing_path'] as const
 
 /** 不该含地址的已知字段：错误消息、点击摘要（标签加链接文字）、表单标识 */
 export const PVUV_SOFT_FIELDS = ['p.err', 'p.ck', 'p.form'] as const
-
-/**
- * 值取自页面文字的字段：报错原文（`p.err`）、点击摘要（`p.ck`，按钮或链接文字的前 24 个字）。
- * 里面可能有用户输入，按内容认不出来，只能整项删除；报错与点击次数在别的字段里，照常保留。
- */
-export const PVUV_TEXT_FIELDS = ['p.err', 'p.ck'] as const
 
 /** f.js 2026-12 事件（`w()` 与 `Ge()`）的顶层字段 */
 export const PVUV_KNOWN_FIELDS = [
@@ -550,7 +542,6 @@ interface Context {
   readonly urlFields: ReadonlySet<string>
   readonly pathFields: ReadonlySet<string>
   readonly softFields: ReadonlySet<string>
-  readonly omitFields: ReadonlySet<string>
   readonly hosts: readonly string[]
 }
 
@@ -594,7 +585,6 @@ function walk(
     const output: Record<string, Json> = {}
     for (const [key, item] of Object.entries(value)) {
       const next = path ? `${path}.${key}` : key
-      if (ctx.omitFields.has(next)) continue
       const isSoft = soft || ctx.softFields.has(next)
       let result: Json | undefined
       try {
@@ -651,7 +641,6 @@ export function rewritePvuvReport(body: unknown, options: PvuvRewriteOptions): s
     urlFields: new Set(options.urlFields ?? PVUV_URL_FIELDS),
     pathFields: new Set(options.pathFields ?? PVUV_PATH_FIELDS),
     softFields: new Set(options.softFields ?? PVUV_SOFT_FIELDS),
-    omitFields: new Set(options.omitFields),
     hosts: ownHosts(options),
   }
   let parsed: unknown

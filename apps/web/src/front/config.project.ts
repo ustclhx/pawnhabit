@@ -1,10 +1,7 @@
 // 项目自有：模板只创建本文件，之后不再修改。项目钩子（./project.ts）要用的公开配置写在这里。
 import { pvuvSite } from '@pawnhabit/config/analytics'
-import { localePath } from '../features/i18n/locale-url.ts'
-import { isPrerenderedPath, routePath } from '../features/marketing/prerender.ts'
-import { publicPricing } from '../features/marketing/public-pricing.ts'
 import { SITE_INDEXABLE } from '../features/seo/indexing.project.ts'
-import { PUBLIC_ROUTES } from '../server/accountless-routes.project.ts'
+import { publicPages } from '../features/seo/public-pages.project.ts'
 import type { FrontConfigSource } from './config-source.ts'
 
 /**
@@ -29,37 +26,9 @@ export function projectFrontConfig({ vars, config, prerendered }: FrontConfigSou
     crawlers: {
       // 只在服务端上报，与页面统计的开关（features.analytics）无关：关掉页面统计，爬虫上报照旧
       site: pvuvSite('plausible', vars),
-      pages: crawledPages(config, prerendered),
+      pages: publicPages(config, prerendered),
     },
   }
-}
-
-/**
- * 可以上报爬虫抓取的真实地址：预渲染出的公开页（法律页、更新日志，以及开启后的博客、文档、指南的每一篇），
- * 加上由服务端输出、地址固定的公开页。关闭的功能没有预渲染页，自然不在里面。接口与 IndexNow 密钥的地址不报。
- */
-function crawledPages(config: FrontConfigSource['config'], prerendered: readonly string[]) {
-  const { enabled, locales, defaultLocale } = config.i18n
-  // 没开多语言时只有不带前缀的地址，带前缀的照旧 404
-  const served = enabled ? locales : [defaultLocale]
-  const routes = PUBLIC_ROUTES.map((route) => route.split('/'))
-  const isPublic = (path: string) => {
-    const parts = routePath(path, enabled ? locales : []).split('/')
-    return routes.some(
-      (route) =>
-        route.length === parts.length &&
-        route.every((part, index) => part.startsWith('$') || part === parts[index]),
-    )
-  }
-  const dynamic = PUBLIC_ROUTES.filter(
-    (path) =>
-      !path.startsWith('/api/') &&
-      path !== '/indexnow.txt' &&
-      !path.includes('$') &&
-      !isPrerenderedPath(path, locales, config) &&
-      (path !== '/pricing' || publicPricing(config) !== null),
-  ).flatMap((path) => served.map((locale) => localePath(path, locale, defaultLocale)))
-  return [...prerendered.filter(isPublic), ...dynamic].map((path) => encodeURI(path).toLowerCase())
 }
 
 export type ProjectFrontConfig = ReturnType<typeof projectFrontConfig>

@@ -105,7 +105,7 @@ export function sitemapUrls(xml) {
 
 /**
  * pvuv（add-growth-autoprovision 决策 7）：按被检查的访问域名核对 #pawnhabit-pvuv 解析出的 site。
- * 本环境没有 pvuv 配置时页面不得出现这段配置；同一页面只能有一个 f.js 来源（项目自有实现与模板实现不能同时开）。
+ * 本环境没有 pvuv 配置时页面不得出现这段配置，也不得有任何 f.js 加载器；同一页面只能有一个 f.js 来源（项目自有实现与模板实现不能同时开）。
  */
 export function pvuvProblems(html, { pvuvSite = '', pvuvSites = '', hostname }) {
   const problems = []
@@ -121,6 +121,8 @@ export function pvuvProblems(html, { pvuvSite = '', pvuvSites = '', hostname }) 
   if (!configured) {
     if (html.pvuvConfig !== undefined)
       problems.push('/: pvuv config present but this environment has no pvuv site')
+    else if (html.pvuvLoaders > 0)
+      problems.push('/: pvuv loader (f.js) present but this environment has no pvuv site')
     return problems
   }
   let config

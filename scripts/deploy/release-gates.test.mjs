@@ -551,8 +551,12 @@ test('pvuv: config resolves to the expected site for the checked host, absent wh
     (await check(inline(single) + xuanxueLoader, { pvuvSite: 'site_own' })).join(),
     /found 2 pvuv loaders \(f\.js\), expected at most one/,
   )
-  // 项目自有的单个加载器（迁移前）不触发模板的检查
-  assert.deepEqual(await check(ownLoader, {}), [])
+  // 本环境没有 pvuv：任何一个加载器都不放行，静态脚本与内联加载器一样
+  for (const loader of [ownLoader, tag])
+    assert.match(
+      (await check(loader, {})).join(),
+      /pvuv loader \(f\.js\) present but this environment has no pvuv site/,
+    )
 
   assert.match((await isolationProblems({}, { pvuvSites: 'bad' })).join(), /PVUV_SITES/)
 })

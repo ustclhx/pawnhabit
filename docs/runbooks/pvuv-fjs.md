@@ -80,7 +80,7 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
    - **点击触发的自定义事件**：`data-pvuv-event` 属性；12-25 版起没有这个属性时也认 `plausible-event-name=<事件名>`、`plausible-event-<键>=<值>` 类名（Plausible 的点击标记写法，`=` 也可写成 `--`）。
      只读类名与属性，不读输入内容，事件与其他自定义事件一样经改写函数。新增触发写法时确认仍走同一个发送函数。
    - **不用 Cookie**：`data-cookieless="always"` 下仍不写 Cookie、localStorage、sessionStorage（`#pvuv-ignore` 除外），收集的项目没有超出隐私政策「访问统计」一节。
-   - **取自页面文字的字段**：目前只有 `p.ck`（点击摘要）与 `p.err`（报错原文），由 `PVUV_TEXT_FIELDS` 整项删除；新出现的同类字段加进去。
+   - **事件与字段**：只开 pvuv 的站按 `pvuv-only.ts` 的清单发，新出现的事件、字段不会外发；确有用处才加进清单，并同步隐私政策。
    - **加载位置**：是否新增需要的 `data-*` 属性或改变 `currentScript` 的读取。
 3. 有行为变化时先改代码与测试；无论有没有行为变化，都运行下面的 pvuv e2e。
 4. 确认无误后更新哈希：把 `scripts/check-pvuv-fjs.mjs` 的 `PVUV_FJS_SHA256` 改为新值，注释里写复核日期与字节数，

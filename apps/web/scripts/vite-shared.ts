@@ -31,6 +31,7 @@ import { clientPureSchemas } from './client-pure-schemas.ts'
 import { clientTemplateConfig } from './client-template-config.ts'
 import { activeLocales, i18nMessages } from './i18n-project.ts'
 import { demoTemplateConfig, localDemoUrl } from './local-demo-build.mjs'
+import { browserPublicPages } from './public-pages.ts'
 import { publicReadFunctionIds } from './public-read-function-ids.ts'
 import { withoutDefaultPieces } from './strip-default-pieces.ts'
 import { projectVitePlugins } from './vite-plugins.project.ts'
@@ -106,6 +107,12 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
     clientAccounts(templateConfig),
     clientAnalytics(templateConfig),
     clientPricingMode(templateConfig),
+    {
+      name: 'saas:public-pages',
+      config: () => ({
+        define: { __PUBLIC_PAGES__: JSON.stringify(browserPublicPages(templateConfig)) },
+      }),
+    },
     clientPureSchemas(),
     marketingShellChunk(),
     bundlerRuntimeMap(),

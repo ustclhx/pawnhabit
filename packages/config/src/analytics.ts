@@ -123,3 +123,14 @@ export function pvuvSite(
   if (!fallback && Object.keys(parsed.sites).length === 0) return null
   return { fallback, sites: parsed.sites }
 }
+
+/** Clarity 是否启用，构建、安全策略与浏览器共用这一处判断：项目 ID 格式正确，且不是只开 pvuv 的站（残留的 ID 不生效） */
+export function clarityEnabled(config: {
+  features: { analytics: AnalyticsTool }
+  analytics: { clarityProjectId: string }
+}): boolean {
+  return (
+    config.features.analytics !== 'pvuv' &&
+    /^[a-z0-9]+$/i.test(config.analytics.clarityProjectId.trim())
+  )
+}

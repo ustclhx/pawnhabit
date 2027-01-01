@@ -443,27 +443,24 @@ describe('只开 pvuv（features.analytics 为 pvuv）', () => {
     expect(browser.plausible).toBeUndefined()
   })
 
-  it('上报里没有按钮文字和报错原文，次数照常保留', () => {
-    const event = {
-      s: 'site_single',
-      e: 'page_leave',
-      u: 'https://a.example/chess-review?username=Zqxplayer',
-      er: 1,
-      p: {
-        err: [{ m: 'bad PGN near Zqxplayer', n: 1 }],
-        ck: [{ s: 'button|Zqxplayer vs Other', n: 2 }],
-        mm: [1, 2],
-      },
-    }
+  it('发出去的是按清单重拼的那一份', async () => {
     const config = JSON.parse(pvuvHeadScript('/', single)[0]?.children ?? '')
-    const body = pvuvRewrite(JSON.stringify(event), config)
-    expect(JSON.parse(body ?? '')).toEqual({
+    const body = JSON.stringify({
       s: 'site_single',
-      e: 'page_leave',
-      u: 'https://a.example/chess-review',
-      er: 1,
-      p: { mm: [1, 2] },
+      e: 'pageview',
+      u: 'https://a.example/legal/privacy?username=Zqxplayer',
+      vid: 'cl-1',
+      p: { extra: 'Zqxplayer' },
     })
+    use('pvuv')
+    expect(JSON.parse(pvuvRewrite(body, config, 'site_single') ?? '')).toEqual({
+      s: 'site_single',
+      e: 'pageview',
+      u: 'https://a.example/legal/privacy',
+      cl: 1,
+    })
+    use('plausible')
+    expect(JSON.parse(pvuvRewrite(body, config, 'site_single') ?? '')).toHaveProperty('vid')
   })
 })
 

@@ -40,6 +40,11 @@ describe('预渲染范围（tasks.md 3.1、3.3）', () => {
     }
   })
 
+  it('带片段的链接与原页面是同一份，不再抓一遍', () => {
+    for (const path of ['/#pvuv-ignore', '/blog#x'])
+      expect(isPrerenderedPath(path, locales, config, rules), path).toBe(false)
+  })
+
   it('入口为各语言首页：默认语言无前缀；关闭营销页时为空', () => {
     expect(prerenderEntryPages(locales, 'en', config, rules)).toEqual([
       { path: '/' },

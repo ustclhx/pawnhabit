@@ -1,6 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { parsePlausibleSites, plausibleSite, pvuvSite, resolvePlausibleSite } from './analytics.ts'
+import {
+  clarityEnabled,
+  parsePlausibleSites,
+  plausibleSite,
+  pvuvSite,
+  resolvePlausibleSite,
+} from './analytics.ts'
 
 interface SitesCase {
   name: string
@@ -108,4 +114,14 @@ describe('pvuvSite（add-growth-autoprovision 决策 7）', () => {
     expect(pvuvSite('plausible', { PVUV_SITE: 'a b' })).toBeNull()
     expect(pvuvSite('plausible', { PVUV_SITE: 'a=b', PVUV_SITES: 'a.example=site_a' })).toBeNull()
   })
+})
+
+it('Clarity：项目 ID 格式正确才启用，只开 pvuv 的站残留 ID 也不启用', () => {
+  const on = (analytics: 'plausible' | 'posthog' | 'pvuv', clarityProjectId: string) =>
+    clarityEnabled({ features: { analytics }, analytics: { clarityProjectId } })
+  expect(on('plausible', ' abc123 ')).toBe(true)
+  expect(on('posthog', 'abc123')).toBe(true)
+  expect(on('pvuv', 'abc123')).toBe(false)
+  expect(on('plausible', '  ')).toBe(false)
+  expect(on('plausible', 'a/b')).toBe(false)
 })

@@ -159,6 +159,21 @@ describe('最终响应', () => {
     expect(waitUntil).not.toHaveBeenCalled()
   })
 
+  it('上报接口要求跳转时不跟随，访客照常拿到响应', async () => {
+    for (const status of [307, 308]) {
+      send.mockClear()
+      waitUntil.mockClear()
+      send.mockResolvedValue(
+        new Response(null, { status, headers: { location: 'https://other.example/' } }),
+      )
+      const response = finalize('/')
+      expect([response.status, await response.text()]).toEqual([200, 'body'])
+      await waitUntil.mock.calls[0]?.[0]
+      expect(send).toHaveBeenCalledOnce()
+      expect(send.mock.calls[0]?.[1]?.redirect).toBe('manual')
+    }
+  })
+
   it('上报失败不报错，也不写日志', async () => {
     const logs = (['error', 'warn', 'log'] as const).map((name) => vi.spyOn(console, name))
     send.mockRejectedValue(new Error('down'))
