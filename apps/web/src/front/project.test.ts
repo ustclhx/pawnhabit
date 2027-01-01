@@ -89,7 +89,7 @@ describe('最终响应', () => {
   })
 
   it('爬虫抓公开页时在后台上报最终状态码，路径不带参数', async () => {
-    finalize('/Pricing/?username=someone', {
+    finalize('/Pricing?username=someone', {
       status: 404,
       headers: { 'cf-connecting-ip': '203.0.113.9' },
     })
@@ -116,22 +116,33 @@ describe('最终响应', () => {
     expect(send).toHaveBeenCalledTimes(3)
   })
 
+  it('只认真能打开的写法：路由名不分大小写，内容名区分，末尾斜杠只有文件地址算', () => {
+    const paths = ['/Legal/privacy', '/PRICING', '/Robots.txt/']
+    for (const path of paths) finalize(path)
+    for (const path of ['/legal/Privacy', '/LEGAL/PRIVACY', '/pricing/', '/licenses/', '//'])
+      finalize(path, { status: 404 })
+    const sent = send.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).hits[0].path)
+    expect(sent).toEqual(['/legal/privacy', '/pricing', '/robots.txt'])
+  })
+
   it('页面清单只有真实地址：关闭的功能、登录页与接口不在里面，开了多语言各有一份', () => {
-    const { pages } = source().crawlers
+    const pages = source().crawlers.pages.map(({ path }) => path)
     expect(pages).toEqual(expect.arrayContaining(['/', '/pricing', '/llms.txt', '/legal/privacy']))
     expect(
       pages.filter((page) => /\$|^\/(?:api|blog|docs|guides|login|indexnow)/.test(page)),
     ).toEqual([])
     expect(new Set(pages).size).toBe(pages.length)
     const { marketing, i18n } = templateConfig
-    const unpriced = source({ marketing: { ...marketing, pricingPreview: false } }).crawlers.pages
+    const unpriced = source({
+      marketing: { ...marketing, pricingPreview: false },
+    }).crawlers.pages.map(({ path }) => path)
     expect(unpriced).not.toContain('/pricing')
     const both = source({ i18n: { ...i18n, enabled: true, locales: ['en', 'zh'] } }, [
       '/zh/blog/标签',
       '/zh/login',
-    ]).crawlers.pages
+    ]).crawlers.pages.map(({ path }) => path)
     expect(both).toEqual(
-      expect.arrayContaining(['/pricing', '/zh/pricing', '/zh/blog/%e6%a0%87%e7%ad%be']),
+      expect.arrayContaining(['/pricing', '/zh/pricing', '/zh/blog/%E6%A0%87%E7%AD%BE']),
     )
     expect(both).not.toContain('/zh/login')
   })

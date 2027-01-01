@@ -1,5 +1,6 @@
 import type { TemplateConfig } from '@pawnhabit/config'
 import { PUBLIC_ROUTES } from '../../server/accountless-routes.project.ts'
+import type { PublicPage } from '../analytics/crawler-hits.ts'
 import { localePath } from '../i18n/locale-url.ts'
 import { isPrerenderedPath, routePath } from '../marketing/prerender.ts'
 import { publicPricing } from '../marketing/public-pricing.ts'
@@ -10,18 +11,23 @@ import { publicPricing } from '../marketing/public-pricing.ts'
  * 前置的爬虫上报与浏览器的页面统计共用：前置用构建产物里的预渲染页，浏览器用构建前按内容目录列出的（scripts/public-pages.ts），
  * 打包前置时核对两份一致。只在构建时运行。
  */
-export function publicPages(config: TemplateConfig, prerendered: readonly string[]): string[] {
+export function publicPages(config: TemplateConfig, prerendered: readonly string[]): PublicPage[] {
   const { enabled, locales, defaultLocale } = config.i18n
   // 没开多语言时只有不带前缀的地址，带前缀的照旧 404
   const served = enabled ? locales : [defaultLocale]
   const routes = PUBLIC_ROUTES.map((route) => route.split('/'))
-  const isPublic = (path: string) => {
+  const publicPage = (path: string): PublicPage[] => {
     const parts = routePath(path, enabled ? locales : []).split('/')
-    return routes.some(
-      (route) =>
-        route.length === parts.length &&
-        route.every((part, index) => part.startsWith('$') || part === parts[index]),
+    const route = routes.find(
+      (names) =>
+        names.length === parts.length &&
+        names.every((name, index) => name.startsWith('$') || name === parts[index]),
     )
+    if (!route) return []
+    const address = encodeURI(path)
+    const content = route.findIndex((name) => name.startsWith('$'))
+    const exact = content < 0 ? '' : encodeURI(parts.slice(content).join('/'))
+    return [{ path: address, caseless: address.length - exact.length }]
   }
   const dynamic = PUBLIC_ROUTES.filter(
     (path) =>
@@ -31,5 +37,5 @@ export function publicPages(config: TemplateConfig, prerendered: readonly string
       !isPrerenderedPath(path, locales, config) &&
       (path !== '/pricing' || publicPricing(config) !== null),
   ).flatMap((path) => served.map((locale) => localePath(path, locale, defaultLocale)))
-  return [...prerendered.filter(isPublic), ...dynamic].map((path) => encodeURI(path).toLowerCase())
+  return [...prerendered, ...dynamic].flatMap(publicPage)
 }

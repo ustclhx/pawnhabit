@@ -10,7 +10,11 @@ const options = (onDrop?: () => void): PvuvOnlyOptions => ({
   origin,
   hosts: ['own.example', 'www.own.example'],
   site: 'site_own',
-  pages: ['/', '/pricing', '/legal/privacy'],
+  pages: [
+    { path: '/', caseless: 1 },
+    { path: '/pricing', caseless: 8 },
+    { path: '/legal/privacy', caseless: 7 },
+  ],
   locales: ['en', 'zh'],
   appAreaPrefixes: ['/app', '/admin'],
   ...(onDrop && { onDrop }),
@@ -56,16 +60,23 @@ describe('只开 pvuv 的上报清单', () => {
   })
 
   it('本站地址只认公开页面清单，其余都记成 /404，不带原路径', () => {
-    expect(page('/Pricing/?username=x#r')).toBe(`${origin}/pricing`)
+    expect(page('/Pricing?username=x#r')).toBe(`${origin}/pricing`)
+    expect(page('/Legal/privacy')).toBe(`${origin}/legal/privacy`)
     for (const path of [
       `/${PLAYER}`,
       `/legal/${PLAYER}`,
+      '/legal/Privacy',
+      '/LEGAL/PRIVACY',
+      '/pricing/',
       `/${encodeURIComponent(FEN)}`,
       '/a%2Fb',
       '/404',
     ])
       expect(page(path), path).toBe(`${origin}/404`)
-    expect(sent({ r: `${origin}/${PLAYER}` }).r).toBe(`${origin}/404`)
+    for (const path of [`/${PLAYER}`, '/legal/Privacy'])
+      expect(sent({ r: `${origin}${path}` }).r, path).toBe(`${origin}/404`)
+    // 整页打开时来源只有本站域名，记成首页
+    expect(sent({ r: `${origin}/` }).r).toBe(`${origin}/`)
     expect(sent({ r: `https://www.own.example/pricing?q=${PLAYER}` }).r).toBe(`${origin}/pricing`)
   })
 

@@ -54,7 +54,7 @@
 | 来源 | 会带什么 | 在带令牌的地址上 |
 |---|---|---|
 | Plausible | 我们传入的页面地址；脚本自带 `document.referrer` | 页面地址已脱敏；来源只有域名（见下） |
-| pvuv | 当前地址、上一页、首触来源 | 不加载；脚本已在运行时整条丢弃，作来源时折叠（§8） |
+| pvuv | 当前地址、上一页；与漏斗工具并用时另有首触来源（只开 pvuv 时不发） | 不加载；脚本已在运行时整条丢弃，作来源时折叠（§8） |
 | Cloudflare Web Analytics | 当前地址、`document.referrer`，没有脱敏设置（[字段说明](https://developers.cloudflare.com/speed/observatory/rum-beacon/)，2026-12-23 核对） | 不输出脚本，在这种地址打开的文档之后站内跳到哪里都不再加载。已输出过脚本的文档不刷新，由脚本标签前的守门代码（`features/analytics/head.ts` 的 `cloudflareGuardScript`）让脚本读不到配置，不启动、不上报，离开这种地址后也不恢复。预渲染页带着 `?token=` 打开时 HTML 里已有脚本，也由守门代码停住 |
 | Clarity（默认关闭） | 当前地址、`document.referrer`；自己监听地址变化，一变就重新采集 | 文档水合后到过这种地址就不再启动（水合前的例外见下）；已启动的当场停掉，不再采集、不积压待发记录，它自己安排的重启与晚到的脚本也不再运行；插入脚本前装好的出站闸把发往 `clarity.ms` 的上报全部丢弃（都在 `clarity-gate.ts`） |
 | PostHog（默认关闭） | SDK 自带当前地址 | 文档水合后到过这种地址就不再启动或停止采集（水合前的例外见下）；加载回调、同意状态事件与发送前都即时检查地址 |
@@ -220,13 +220,13 @@ pvuv 没有配置站点时不启用。本站已启用：`PVUV_SITES` 为 `pawnha
 | 内容 | 规则 |
 |---|---|
 | 事件 | `pageview`、`page_pulse`、`page_leave`、`form_start`、`form_submit`、`file_download`、`outbound_click`、`exit_intent` |
-| 当前地址 `u` | 公开页面清单里的路径；其他本站地址一律记成 `/404`。查询参数只留登记过的 `utm_source`，目前只有 `chatgpt.com`（ChatGPT 会自动加上，[OpenAI 说明](https://help.openai.com/en/articles/12627856-publishers-and-developers-faq)，2027-01-01 核对）；其他 AI 助手没查到官方依据，不登记。应用区、敏感页与无法判断的地址整条丢弃 |
-| 来源 `r` | 站内同上，不带任何参数；整页载入时浏览器按本站策略只给站点，记成首页。站外只留站点 |
+| 当前地址 `u` | 公开页面清单里的路径；其他本站地址一律记成 `/404`。只有真能打开的写法才算同一页：路由名不分大小写，内容名（`/legal/` 后面那段）区分，末尾斜杠只有 `/robots.txt/` 这类文件地址算。查询参数只留登记过的 `utm_source`，目前只有 `chatgpt.com`（ChatGPT 会自动加上，[OpenAI 说明](https://help.openai.com/en/articles/12627856-publishers-and-developers-faq)，2027-01-01 核对）；其他 AI 助手没查到官方依据，不登记。应用区、敏感页与无法判断的地址整条丢弃 |
+| 来源 `r` | 站内同上，不带任何参数；整页载入时浏览器按本站的来源策略只给域名，不知道是哪一页，记成首页。站外只留站点 |
 | 附加字段 `p` | 下载只留扩展名，外链只留对方站点，移出页面顶部只留已停留的毫秒数，离页与定时汇总只留鼠标移动的 7 个数字；表单事件不带标识 |
 | 其余字段 | 屏幕尺寸、语言、时间、逐事件去重编号 `ceid`、有没有操作过页面（`hi`、`hp`）、自动化浏览器检查 `x`、停留时长、滚动深度、报错次数、反复快速点击 `rg` 与点击后无反应 `dc` 的次数、加载速度 `wv` |
 | 不发 | 访客与会话编号（`vid`、`sid`、`uid`）、首触 `ft`、点击摘要、报错原文、`__pvhp` 参数（爬虫跟进隐藏链接时另有 `x.x8` 标记）、普通点击次数 |
 
-公开页面清单与前置的爬虫上报同一份（`features/seo/public-pages.project.ts`）。浏览器包在预渲染之前就要用，由 `scripts/public-pages.ts` 按内容目录列出；打包前置时与真正预渲染出的页面逐条核对，不一致构建就停下。
+公开页面清单与前置的爬虫上报同一份（`features/seo/public-pages.project.ts`）。浏览器包在预渲染之前就要用，由 `scripts/public-pages.ts` 按内容目录列出；打包前置时与真正预渲染出的页面逐条核对，不一致构建就停下。两处用同一个判断（`crawler-hits.ts` 的 `reportedPage`），`test:accountless` 把每个地址的大小写与末尾斜杠写法都请求一遍，核对统计归属与实际响应一致。
 
 端到端见 `apps/web/e2e/pvuv-cookieless.spec.ts`（随 `playwright.accountless.config.ts` 在 CI 里跑，脚本与上报都是替身；真实 `f.js` 的本地回放见 [pvuv-fjs.md](runbooks/pvuv-fjs.md)）。
 

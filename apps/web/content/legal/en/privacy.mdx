@@ -56,16 +56,22 @@ We use pvuv.ai, an outside analytics service, to see how people find and use thi
 without cookies. It stores nothing in your browser unless you opt out, as described below. As you browse
 the site, your browser sends pvuv.ai:
 
-- Which of our public pages you are on. Any other address on this site is sent only as "page not found".
-  Everything after the "?" is left out, except a tag that shows you came from ChatGPT.
-- Where you came from: the previous page on this site, or only the domain of another website.
+- Which of our public pages you are on. Everything after the "?" is left out, except a tag that shows you
+  came from ChatGPT. Addresses set aside for sign-in, accounts, or shared links, and addresses we cannot
+  read, are not counted. Any other address on this site is sent only as "page not found".
+- Where you came from. When you move between pages without a full page load, this is the previous page on
+  this site, or "page not found" if it is not one of our public pages. On a full page load, we may only know
+  that you came from this site, and it is recorded as our home page. For another website, only its domain is
+  sent.
 - The domain of another website when you click a link to it.
 - Your browser language, screen size, and browser and device type.
-- How fast the page loaded, how long you stayed, and how far you scrolled.
+- How fast the page loaded, how much its layout shifted, how quickly it responded to your actions, how long
+  you stayed, and how far you scrolled.
 - How many page errors, rapid repeated clicks, and clicks with no response there were (numbers only).
 - That you started or submitted a form, or downloaded a file, along with the file type (such as PDF).
-- Whether you moved, tapped, typed, or scrolled on the page, a summary of mouse movement, when your mouse
-  left the top of the page, and checks for automated browsers. These help tell people from bots.
+- Whether you moved your mouse, tapped, pressed a key, or scrolled on the page, a summary of how your mouse
+  moved and clicked, when your mouse left the top of the page, and checks for automated browsers. These help
+  tell people from bots.
 - The time of each of these records, and a random number that keeps a record from being counted twice.
 
 Like any service your browser contacts, pvuv.ai also receives your IP address. Its reports show us your
@@ -86,8 +92,8 @@ browser are no longer counted. To be counted again, [remove the marker with this
 
 When a visitor that identifies itself as a search engine or AI crawler requests one of our public pages,
 our server sends pvuv.ai the page address without anything after the "?", the time, the response status,
-and the software identifier (user agent). It also sends the IP address and the network it came from, when
-available. This lets pvuv.ai check whether the crawler is genuine. According to pvuv.ai's documentation, it
+and the software identifier (user agent). Our server also sends the visitor's IP address and the
+network it came from, when available. This lets pvuv.ai check whether the crawler is genuine. According to pvuv.ai's documentation, it
 uses the IP address only for that one-time check and does not store it.
 
 ## Changes

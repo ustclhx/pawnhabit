@@ -51,11 +51,14 @@ const stored = (page: Page) =>
     keys: [...Object.keys(localStorage), ...Object.keys(sessionStorage)],
   }))
 
-for (const path of ['/', '/chess-review', '/pricing', '/legal/privacy', '/not-a-page'])
+/** 打不开的地址记成 /404：内容名写错大小写也算 */
+const MISSING = ['/not-a-page', '/legal/Privacy']
+for (const path of ['/', '/chess-review', '/pricing', '/legal/privacy', ...MISSING])
   test(`${path} 计一次浏览，不写 Cookie 与本机存储，没有其他统计`, async ({ page, context }) => {
     const pvuv = await interceptPvuv(context)
     const hosts = externalHosts(page)
-    await page.goto(`${path}?username=${PLAYER}`)
+    const response = await page.goto(`${path}?username=${PLAYER}`)
+    expect(response?.status()).toBe(MISSING.includes(path) ? 404 : 200)
     await hydrated(page)
     await settled(page)
     await expect(script(page)).toHaveCount(1)
@@ -64,7 +67,7 @@ for (const path of ['/', '/chess-review', '/pricing', '/legal/privacy', '/not-a-
     await expect.poll(() => pvuv.reports().length, REPORT).toBeGreaterThan(0)
     expect(pvuv.reports().filter(({ e }) => e === 'pageview')).toHaveLength(1)
     expect(new URL(pvuv.reports()[0]?.u ?? '')).toMatchObject({
-      pathname: path === '/not-a-page' ? '/404' : path,
+      pathname: MISSING.includes(path) ? '/404' : path,
       search: '',
       hash: '',
     })
@@ -95,6 +98,7 @@ test('站内跳转只加载一次脚本，每页各计一次，也不写本机�
 for (const start of [
   `/?username=${PLAYER}&utm_source=${PLAYER}&utm_campaign=${PLAYER}`,
   `/${PLAYER}`,
+  '/legal/Privacy',
 ])
   test(`从 ${start} 跳到定价页，当前地址、来源、离页与重发都不带原地址`, async ({
     page,
@@ -114,7 +118,8 @@ for (const start of [
     await expect.poll(last, REPORT).toBe(from)
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
     await expect.poll(() => pvuv.reports().map(({ e }) => e), REPORT).toContain('page_leave')
-    expect(pvuv.bodies.join().toLowerCase()).not.toContain(PLAYER.toLowerCase())
+    for (const text of [PLAYER.toLowerCase(), '/legal/'])
+      expect(pvuv.bodies.join().toLowerCase()).not.toContain(text)
   })
 
 test.describe('访客自己选择不被统计', () => {

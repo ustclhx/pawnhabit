@@ -18,20 +18,36 @@ const CRAWLERS =
 /** 文档示例的超时；只占后台时间 */
 const TIMEOUT_MS = 3_000
 
+/** 一个公开页面的真实地址（features/seo/public-pages.project.ts） */
+export interface PublicPage {
+  readonly path: string
+  /** 开头多少个字符不分大小写：路由名不分，内容名（`/legal/` 后面那段）区分，写错大小写是 404 */
+  readonly caseless: number
+}
+
 export interface CrawlerReport {
   /** 没有配置 PVUV_SITE / PVUV_SITES 时为 null */
   readonly site: PvuvSite | null
-  /** 可以上报的公开页面的真实地址，小写 */
-  readonly pages: readonly string[]
+  readonly pages: readonly PublicPage[]
 }
 
 /**
  * 上报用的路径：只认构建时已知的真实页面，其余（没发布的地址、接口、分享链接、密钥文件、扫描探测）返回 null，
  * 所以令牌、密钥与访客编的地址都不会外发。参数一律不带：里面可能有棋手用户名。
+ * 只有真能打开的写法才算同一页（test/accountless/run.mjs 逐个实测）：页面地址带末尾斜杠会先跳走或是 404，不算；
+ * /robots.txt/ 这类文件地址带斜杠照样打开，算。
  */
-export function reportedPage(pathname: string, pages: readonly string[]): string | null {
-  const path = pathname.toLowerCase().replace(/(?<=.)\/$/, '')
-  return pages.includes(path) ? path : null
+export function reportedPage(pathname: string, pages: readonly PublicPage[]): string | null {
+  const path = pathname
+    .replace(/(\.[^/]+)\/$/, '$1')
+    .replace(/%[0-9a-f]{2}/gi, (code) => code.toUpperCase())
+  const page = pages.find(
+    (known) =>
+      known.path.slice(0, known.caseless).toLowerCase() ===
+        path.slice(0, known.caseless).toLowerCase() &&
+      known.path.slice(known.caseless) === path.slice(known.caseless),
+  )
+  return page?.path ?? null
 }
 
 /** 失败不重试也不记日志：这是附加统计，爬虫集中抓取时会刷屏 */

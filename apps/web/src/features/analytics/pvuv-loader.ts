@@ -17,7 +17,7 @@ import {
 
 /**
  * pvuv 加载分包（由 pvuv.ts 的 loadPvuv 经 import() 按需加载，结构同 xuanxue-saas 的 pvuv-loader.ts）：
- * 传输闸与改写规则约 3.7 KB（gzip），只在解析到 site、通过 DNT / GPC 与应用区判断、准备插入 f.js 时才下载，
+ * 传输闸与改写规则只在解析到 site、通过 DNT / GPC 与应用区判断、准备插入 f.js 时才下载，
  * 未配置 pvuv 的项目不进任何页面的水合包。对 pvuv.ts 只做类型导入（脚本 id 由调用方传入）：值导入会让构建把 pvuv.ts
  * 从主包拆成单独的分包，水合时多一次请求。
  */

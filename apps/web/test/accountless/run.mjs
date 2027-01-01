@@ -15,6 +15,9 @@ import {
   startLocalSite,
   startWorker,
 } from '../../scripts/local-site.ts'
+import { browserPublicPages } from '../../scripts/public-pages.ts'
+import { reportCrawlerHit } from '../../src/features/analytics/crawler-hits.ts'
+import { pvuvOnlyReport, UNKNOWN_PAGE } from '../../src/features/analytics/pvuv-only.ts'
 import { SITE_INDEXABLE } from '../../src/features/seo/indexing.project.ts'
 import { CLOSED_ROUTES } from '../../src/server/accountless-routes.project.ts'
 
@@ -204,6 +207,64 @@ for (const name of ['privacy', 'terms', 'refund']) {
   ])
     assert.ok(!new RegExp(`//[^/\\s]+/${name}\\b`).test(text), `${file} 不该有 /${name}`)
 }
+// 统计的公开页面清单：每个地址的大小写与末尾斜杠写法都真的请求一遍。直接打开（200）的才记到那一页，
+// 其余写法浏览报文与站内来源记成 /404，爬虫上报跳过
+const pages = browserPublicPages(templateConfig)
+/** 爬虫抓这个地址时上报的路径；上报请求由替身接住 */
+const crawled = (path, status) => {
+  const { fetch } = globalThis
+  let hit
+  globalThis.fetch = async (_, init) => {
+    hit = JSON.parse(init.body).hits[0].path
+    return new Response()
+  }
+  reportCrawlerHit(
+    new Request(APP_ORIGIN + path, { headers: { 'user-agent': 'GPTBot' } }),
+    status,
+    { site: { fallback: 'site', sites: {} }, pages },
+    'token',
+    () => {},
+  )
+  globalThis.fetch = fetch
+  return hit
+}
+const APP_ORIGIN = 'https://own.example'
+/** 浏览报文里的当前地址与站内来源 */
+const browsed = (path) => {
+  const { u, r } = JSON.parse(
+    pvuvOnlyReport(
+      JSON.stringify({ s: 'site', e: 'pageview', u: APP_ORIGIN + path, r: APP_ORIGIN + path }),
+      { origin: APP_ORIGIN, hosts: [], site: 'site', pages, locales: [], appAreaPrefixes: [] },
+    ),
+  )
+  return [u, r].map((url) => url.slice(APP_ORIGIN.length))
+}
+const upper = (path, pattern) => path.replace(pattern, (text) => text.toUpperCase())
+const spellings = []
+for (const { path } of pages) {
+  const names = [
+    path,
+    upper(path, /^\/./),
+    upper(path, /\/[^/]$|\/[^/](?=[^/]*$)/),
+    upper(path, /.*/),
+  ]
+  for (const spelling of new Set(
+    path === '/' ? names : names.flatMap((name) => [name, `${name}/`]),
+  ))
+    spellings.push([spelling, path])
+}
+for (const [spelling, path] of spellings) {
+  const { status } = await request(spelling, HTML)
+  const opens = status === 200
+  const expected = opens ? path : UNKNOWN_PAGE
+  assert.deepEqual(browsed(spelling), [expected, expected], `${spelling}（${status}）的浏览报文`)
+  assert.equal(crawled(spelling, status), opens ? path : undefined, `${spelling} 的爬虫上报`)
+}
+for (const [spelling, expected] of [
+  ['/legal/Privacy', 404],
+  ['/Legal/privacy', 200],
+])
+  await expectStatus(spelling, expected, HTML)
 // 静态目录由平台直接返回，标记写在 public/_headers：分享图一直不收录，其余随整站开关
 const asset = /\/assets\/[\w.-]+\.js/.exec((await request('/', HTML)).body)?.[0]
 const staticRobots = SITE_INDEXABLE ? null : 'noindex, nofollow'
@@ -329,6 +390,10 @@ const failures = log
 assert.deepEqual(failures, [], `主程序日志里有报错：\n${failures.join('\n')}`)
 console.log(
   `[test:accountless] ${open.size} 个公开页、${closed.length + variants.length} 个关闭地址符合预期，${prerendered.length} 个预渲染页在下一年打开无报错`,
+)
+
+console.log(
+  `[test:accountless] ${pages.length} 个统计地址的 ${spellings.length} 种写法，统计归属与实际响应一致`,
 )
 
 // 计数程序停掉：导入答 503，不放行，公开页照常

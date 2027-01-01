@@ -4,7 +4,7 @@
  * 所以清单之外的事件、字段与取值一律不发。外发内容要与隐私政策（content/legal/<语言>/privacy.mdx）一致，增减时一起改。
  */
 import { isPvuvBlockedPath } from '@pawnhabit/shared/route-path'
-import { reportedPage } from './crawler-hits.ts'
+import { type PublicPage, reportedPage } from './crawler-hits.ts'
 
 export interface PvuvOnlyOptions {
   /** 当前访问地址的 origin；上报里的本站地址都用它 */
@@ -12,8 +12,8 @@ export interface PvuvOnlyOptions {
   /** 同属本站的其他主机 */
   readonly hosts: readonly string[]
   readonly site: string
-  /** 公开页面的真实地址，小写；与前置爬虫上报同一份（seo/public-pages.project.ts） */
-  readonly pages: readonly string[]
+  /** 公开页面清单，与前置爬虫上报同一份（seo/public-pages.project.ts） */
+  readonly pages: readonly PublicPage[]
   readonly locales: readonly string[]
   readonly appAreaPrefixes: readonly string[]
   /** 丢弃整条事件时调用 */
