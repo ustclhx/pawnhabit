@@ -16,6 +16,7 @@ import {
   gameOf,
   pastedGames,
   type ReportGame,
+  readGames,
   reportGame,
   sideOf,
   summarize,
@@ -190,6 +191,23 @@ describe('读对局', () => {
     ])
     expect(clock).toBeNull()
     expect(reportGame(pgn('Me', 'A', '', '1. e4 e5 2. Nf3'), 'white')).toBeNull()
+  })
+
+  it('一盘都没读成：有引擎不能算的局面就说第一个，否则原因都一样才说', async () => {
+    const custom = (fen: string) => pgn('Me', 'A', `[SetUp "1"]\n[FEN "${fen}"]\n`, '1. e4')
+    const white = custom('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/NNNNKNNN w - - 0 1')
+    const black = custom('qqqqkqqq/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1')
+    const short = pgn('Me', 'A', '', '1. e4 e5')
+    const broken = pgn('Me', 'A', '', '1. e4 Ke4')
+    const read = async (...pgns: string[]) =>
+      readGames(
+        pgns.map((text) => ({ pgn: text, side: 'white' as const })),
+        new AbortController().signal,
+      )
+    expect((await read(white, black)).reason).toContain('White')
+    expect((await read(short, broken, black, white)).reason).toContain('Black')
+    expect((await read(broken, broken)).reason).toContain('Ke4')
+    expect(await read(broken, short)).toEqual({ games: [], skipped: 2, reason: null })
   })
 
   it('同一盘贴两次、只多了注释，也只算一盘', () => {

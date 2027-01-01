@@ -5,6 +5,7 @@ import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'no
 import { request as httpRequest } from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { chromium } from '@playwright/test'
 import templateConfig from '../../../../template.config.ts'
 import {
   freePort,
@@ -108,6 +109,30 @@ for (const path of open) {
   const { body } = await expectStatus(path, 200, HTML)
   if (/href="\/(?:login|register|app|account|admin)\b/.test(body))
     problems.push(`${path} 里有指向登录或应用区的链接`)
+}
+// 预渲染的页面可能到第二年才被打开：浏览器的年份与时区都和构建时不同，水合也不能报错。
+// 渲染时直接取当前时间、本地时区或随机数的组件会在这里失败
+const prerendered = readdirSync(join(web, 'dist/client'), { recursive: true })
+  .map(String)
+  .filter((file) => file.endsWith('.html'))
+  .map((file) => `/${file.replace(/(?:^index)?\.html$/, '')}`)
+for (const path of ['/', '/changelog', '/legal/privacy', '/legal/terms', '/legal/refund'])
+  assert.ok(prerendered.includes(path), `${path} 没有预渲染`)
+const browser = await chromium.launch()
+try {
+  const context = await browser.newContext({ timezoneId: 'Pacific/Kiritimati' })
+  const later = new Date()
+  later.setUTCFullYear(later.getUTCFullYear() + 1)
+  await context.clock.setSystemTime(later)
+  for (const path of prerendered) {
+    const page = await context.newPage()
+    page.on('pageerror', (error) => problems.push(`下一年打开 ${path} 报错：${error.message}`))
+    await page.goto(site.url + path)
+    await page.locator('html[data-hydrated]').waitFor({ state: 'attached' })
+    await page.close()
+  }
+} finally {
+  await browser.close()
 }
 for (const path of ['/robots.txt', '/llms.txt', '/llms-full.txt', '/indexnow.txt'])
   await expectStatus(path, 200)
@@ -295,7 +320,7 @@ const failures = log
   .filter((line) => /"level":"error"|unexpected fetch|Uncaught/.test(line))
 assert.deepEqual(failures, [], `主程序日志里有报错：\n${failures.join('\n')}`)
 console.log(
-  `[test:accountless] ${open.size} 个公开页、${closed.length + variants.length} 个关闭地址符合预期`,
+  `[test:accountless] ${open.size} 个公开页、${closed.length + variants.length} 个关闭地址符合预期，${prerendered.length} 个预渲染页在下一年打开无报错`,
 )
 
 // 计数程序停掉：导入答 503，不放行，公开页照常

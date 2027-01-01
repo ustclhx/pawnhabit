@@ -139,6 +139,16 @@ it('自定义起始局面：引擎能算的照常读，引擎拒绝的说明原�
   }
 }, 30_000)
 
+it.each([
+  ['b - - 0 99999', 'b - - 0 100000', '100000... Kd7 100001. e4'],
+  ['w - - 32765 1', 'w - - 32766 1', '1. Kd1 Kd7'],
+])('起始局面合法、走到中途计数越过引擎上限的也拦下：%s 能读，%s 不能', (fits, over, moves) => {
+  const read = (rest: string) => () =>
+    parseGame(`[SetUp "1"]\n[FEN "4k3/8/8/8/8/8/4P3/4K3 ${rest}"]\n\n${moves} *`)
+  expect(read(over)).toThrow('number')
+  expect(read(fits)).not.toThrow()
+})
+
 it('链接只认对局平台的 https 地址', () => {
   const url = (site: string) => parseGame(`[Link "${site}"]\n[Result "1-0"]\n\n1. e4 1-0`).url
   expect(url('https://www.chess.com/game/live/1')).toBe('https://www.chess.com/game/live/1')

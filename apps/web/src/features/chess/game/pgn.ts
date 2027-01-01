@@ -51,6 +51,9 @@ export class PgnError extends Error {
   override readonly name = 'PgnError'
 }
 
+/** 棋谱读得懂，但里面的局面不能交给引擎：原因具体、换一盘就能解决 */
+export class PositionError extends PgnError {}
+
 /** 单盘棋谱的长度上限：防止误粘大文件卡住页面 */
 const MAX_PGN_LENGTH = 200_000
 
@@ -151,11 +154,11 @@ export function sameGame(a: ParsedGame, b: ParsedGame): boolean {
 
 /**
  * 引擎拒绝的起始局面，返回原因；能算的返回 null。引擎收到这样的局面会直接退出，重试也没用。
- * 条件照抄引擎源码 position.cpp 的 Position::set，棋规库已经拦下的不再查；起始局面能算，之后的每一步都能算。
+ * 条件照抄引擎源码 position.cpp 的 Position::set，棋规库已经拦下的不再查。子力与将军只用看起始局面：合法着法不会让它们变得不合法。
  */
 function refusedStart(fen: string): string | null {
   if (fen === DEFAULT_POSITION) return null
-  const [board = '', turn, , , half, full] = fen.split(' ')
+  const [board = '', turn] = fen.split(' ')
   for (const [side, set] of [
     ['White', 'PNBRQ'],
     ['Black', 'pnbrq'],
@@ -178,8 +181,13 @@ function refusedStart(fen: string): string | null {
     return waiting === 'w'
       ? 'White is in check, but it is Black’s turn'
       : 'Black is in check, but it is White’s turn'
-  if (Number(half) > 32_767 || Number(full) > 100_000) return 'The move numbers are too high'
   return null
+}
+
+/** 引擎对计数的上限，同样出自 Position::set。计数每步都在涨，整盘的每个局面都要看 */
+function countsTooHigh(fen: string): boolean {
+  const [half, full] = fen.split(' ').slice(4)
+  return Number(half) > 32_767 || Number(full) > 100_000
 }
 
 /** 解析并逐手验证一盘棋谱；不合法时抛 PgnError */
@@ -196,7 +204,7 @@ export function parseGame(input: string): ParsedGame {
   } catch (error) {
     const message = error instanceof Error ? error.message : ''
     if (message.startsWith('Invalid FEN'))
-      throw new PgnError(
+      throw new PositionError(
         'The starting position in this PGN is not valid. Check the [FEN] line, or paste a game with the standard starting position.',
       )
     const move = /Invalid move in PGN: (\S+)/.exec(message)?.[1]
@@ -215,9 +223,13 @@ export function parseGame(input: string): ParsedGame {
   if (!first) throw new PgnError('This game has no moves.')
   if (headers.Result === '*' && origin(headers).platform)
     throw new PgnError('This game is not finished. Analysis is for finished games only.')
-  const refused = refusedStart(first.before)
+  const refused =
+    refusedStart(first.before) ??
+    ([first.before, ...history.map(({ after }) => after)].some(countsTooHigh)
+      ? 'The move numbers are too high'
+      : null)
   if (refused)
-    throw new PgnError(
+    throw new PositionError(
       `We cannot analyze this custom starting position. ${refused}. Paste a game with the standard starting position instead.`,
     )
 

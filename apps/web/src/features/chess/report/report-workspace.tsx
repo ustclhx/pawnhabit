@@ -9,45 +9,10 @@ import { PLATFORM_NAMES } from '../import/games.ts'
 import type { GameRequest } from '../import/handoff.ts'
 import { useWorking } from '../page-frame.tsx'
 import { loadReport } from '../workspace/session-store.ts'
-import {
-  pastedGames,
-  REPORT_GAMES,
-  type ReportGame,
-  reportGame,
-  sideOf,
-  uniqueGames,
-} from './games.ts'
+import { pastedGames, readGames, sideOf } from './games.ts'
 import { freshReport, type SavedReport } from './report.ts'
 import { ReportView } from './report-view.tsx'
 import { useReport } from './use-report.ts'
-
-/** 逐盘读，每盘之间让出主线程，手机上页面不卡住。没读成的都是同一个原因时，reason 是它的说明 */
-async function readGames(
-  list: readonly { readonly pgn: string; readonly side: ReportGame['side'] | null }[],
-  signal: AbortSignal,
-): Promise<{ games: ReportGame[]; skipped: number; reason: string | null }> {
-  const games: ReportGame[] = []
-  let skipped = 0
-  const reasons = new Set<string | null>()
-  for (const { pgn, side } of list.slice(0, REPORT_GAMES)) {
-    await new Promise((resolve) => setTimeout(resolve))
-    signal.throwIfAborted()
-    try {
-      const game = side && reportGame(pgn, side)
-      if (game) games.push(game)
-      else {
-        skipped += 1
-        reasons.add(null)
-      }
-    } catch (cause) {
-      if (!(cause instanceof PgnError)) throw cause
-      skipped += 1
-      reasons.add(cause.message)
-    }
-  }
-  const [reason = null, ...others] = reasons
-  return { games: uniqueGames(games), skipped, reason: others.length === 0 ? reason : null }
-}
 
 export default function ReportWorkspace() {
   const own = useReport()

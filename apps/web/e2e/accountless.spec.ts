@@ -6,17 +6,6 @@ import { hydrated, message } from './fixtures.ts'
 // 不带账号的站：公开页不加载横幅脚本，不请求会话、公告等接口，关闭的地址是带站点导航的 404。用 playwright.accountless.config.ts 运行。
 test.skip(templateConfig.auth.enabled, '本站带账号')
 
-/**
- * 预渲染的页面可能到第二年才被打开：浏览器的年份与时区都和服务端不同时，水合也不能报错。
- * 渲染时直接取当前时间、本地时区或随机数的组件会在这里失败。
- */
-test.use({ timezoneId: 'Pacific/Kiritimati' })
-test.beforeEach(async ({ page }) => {
-  const later = new Date()
-  later.setUTCFullYear(later.getUTCFullYear() + 1)
-  await page.clock.setSystemTime(later)
-})
-
 /** 记录页面报错、发往服务端接口的请求和横幅脚本 */
 function watch(page: Page) {
   const errors: string[] = []
