@@ -161,6 +161,9 @@ jobs:
       - name: Check internal link graph
         if: needs.changes.outputs.mode == 'full'
         run: pnpm --filter @pawnhabit/web check:links
+      # test:accountless 的预渲染页与 test:front 里横幅脚本取不到的用例要在真实浏览器里跑
+      - uses: ./.github/actions/install-chromium
+        if: needs.changes.outputs.mode == 'full'
       # 不带账号的站（docs/ci.md §3）：复用上面的产物，只给线上真正有的绑定，逐个地址核对状态码；本站带账号时自动跳过
       - name: Test the build without accounts or a database
         if: needs.changes.outputs.mode == 'full'
@@ -183,9 +186,6 @@ jobs:
           path: test-results/worker-budget/*.cpuprofile
           retention-days: 7
           if-no-files-found: ignore
-      # test:front 里横幅脚本取不到的用例要在真实浏览器里跑
-      - uses: ./.github/actions/install-chromium
-        if: needs.changes.outputs.mode == 'full'
       # 前置与主 Worker 的行为（docs/ci.md §3）：在打开账号的正式构建上测，用 Docker 起一次性 Postgres，不连外部服务。
       # 会覆盖上面的产物，所以放在最后；本站自己带账号时配置不变，只多构建一次
       - name: Test front and main Workers with accounts enabled

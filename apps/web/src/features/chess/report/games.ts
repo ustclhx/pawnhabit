@@ -1,5 +1,13 @@
 import { isRushed } from '../facts/facts.ts'
-import { type ParsedGame, parseGame, type Side, sameGame, splitGames } from '../game/pgn.ts'
+import {
+  type ParsedGame,
+  PgnError,
+  PositionError,
+  parseGame,
+  type Side,
+  sameGame,
+  splitGames,
+} from '../game/pgn.ts'
 
 /** 一份报告最多看几盘 */
 export const REPORT_GAMES = 30
@@ -69,6 +77,34 @@ export function reportGame(pgn: string, side: Side): ReportGame | null {
       ? mine.filter((move) => isRushed(game, move)).length
       : null,
   }
+}
+
+/**
+ * 逐盘读，每盘之间让出主线程，手机上页面不卡住。
+ * 一盘都没读成时 reason 说明原因：有引擎不能算的局面就说第一个，否则各盘原因相同才说；为 null 时只能笼统提示。
+ */
+export async function readGames(
+  list: readonly { readonly pgn: string; readonly side: Side | null }[],
+  signal: AbortSignal,
+): Promise<{ games: ReportGame[]; skipped: number; reason: string | null }> {
+  const games: ReportGame[] = []
+  const failures: (PgnError | null)[] = []
+  for (const { pgn, side } of list.slice(0, REPORT_GAMES)) {
+    await new Promise((resolve) => setTimeout(resolve))
+    signal.throwIfAborted()
+    try {
+      const game = side && reportGame(pgn, side)
+      if (game) games.push(game)
+      else failures.push(null)
+    } catch (cause) {
+      if (!(cause instanceof PgnError)) throw cause
+      failures.push(cause)
+    }
+  }
+  const reasons = new Set(failures.map((failure) => failure?.message ?? null))
+  const refused = failures.find((failure) => failure instanceof PositionError)
+  const [only = null] = reasons.size === 1 ? reasons : []
+  return { games: uniqueGames(games), skipped: failures.length, reason: refused?.message ?? only }
 }
 
 const header = (pgn: string, name: string) =>

@@ -9,39 +9,10 @@ import { PLATFORM_NAMES } from '../import/games.ts'
 import type { GameRequest } from '../import/handoff.ts'
 import { useWorking } from '../page-frame.tsx'
 import { loadReport } from '../workspace/session-store.ts'
-import {
-  pastedGames,
-  REPORT_GAMES,
-  type ReportGame,
-  reportGame,
-  sideOf,
-  uniqueGames,
-} from './games.ts'
+import { pastedGames, readGames, sideOf } from './games.ts'
 import { freshReport, type SavedReport } from './report.ts'
 import { ReportView } from './report-view.tsx'
 import { useReport } from './use-report.ts'
-
-/** 逐盘读，每盘之间让出主线程，手机上页面不卡住 */
-async function readGames(
-  list: readonly { readonly pgn: string; readonly side: ReportGame['side'] | null }[],
-  signal: AbortSignal,
-): Promise<{ games: ReportGame[]; skipped: number }> {
-  const games: ReportGame[] = []
-  let skipped = 0
-  for (const { pgn, side } of list.slice(0, REPORT_GAMES)) {
-    await new Promise((resolve) => setTimeout(resolve))
-    signal.throwIfAborted()
-    try {
-      const game = side && reportGame(pgn, side)
-      if (game) games.push(game)
-      else skipped += 1
-    } catch (cause) {
-      if (!(cause instanceof PgnError)) throw cause
-      skipped += 1
-    }
-  }
-  return { games: uniqueGames(games), skipped }
-}
 
 export default function ReportWorkspace() {
   const own = useReport()
@@ -89,10 +60,10 @@ export default function ReportWorkspace() {
       setLoading(message)
       try {
         const { player, list } = await load(controller.signal)
-        const { games, skipped } = await readGames(list, controller.signal)
+        const { games, skipped, reason } = await readGames(list, controller.signal)
         if (games.length === 0)
           throw new PgnError(
-            'We could not read any finished games here. Check the text and try again.',
+            reason ?? 'We could not read any finished games here. Check the text and try again.',
           )
         setChoosing(false)
         void navigate({
@@ -209,7 +180,7 @@ export default function ReportWorkspace() {
                     void clear()
                   }}
                 >
-                  Clear saved report
+                  Clear all saved games and report
                 </Button>
               )}
             </>

@@ -11,6 +11,10 @@ function watch(page: Page) {
   const errors: string[] = []
   const requests: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
+  // 开发版 React 对属性不一致只写控制台，不抛错
+  page.on('console', (entry) => {
+    if (entry.type() === 'error' && /hydrat/i.test(entry.text())) errors.push(entry.text())
+  })
   page.on('request', (request) => {
     const { pathname } = new URL(request.url())
     if (/^\/(?:api|_serverFn)\/|\/site-banners\./.test(pathname)) requests.push(pathname)
@@ -25,7 +29,18 @@ async function settled(page: Page) {
   await page.waitForLoadState('networkidle')
 }
 
-for (const path of ['/', '/chess-review', '/chess-weakness-report', '/blunder-puzzles', '/pricing'])
+for (const path of [
+  '/',
+  '/chess-review',
+  '/chess-weakness-report',
+  '/blunder-puzzles',
+  '/pricing',
+  '/changelog',
+  '/licenses',
+  '/legal/privacy',
+  '/legal/terms',
+  '/legal/refund',
+])
   test(`${path} 正常打开，不请求账号接口`, async ({ page }) => {
     const { errors, requests } = watch(page)
     const response = await page.goto(path)

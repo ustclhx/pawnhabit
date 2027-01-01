@@ -1,5 +1,6 @@
 import {
   type BackgroundTasks,
+  defaultRateLimitPolicies,
   type OpenTurnQueue,
   type RateLimiter,
   requireCapability,
@@ -179,6 +180,18 @@ function parseJson<T>(text: string, platform: Platform): T {
   }
 }
 
+const STANDARD_START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq '
+
+/**
+ * 从标准局面开始的棋谱。Chess.com 的让子局、自定义局面也标 `rules: "chess"`，只能看棋谱的 FEN 头：
+ * 两个平台都只在起始局面不标准时写它，并配 `SetUp "1"`（2027-01-01 对照 Chess.com 接口的 1005 盘真实对局，
+ * 与 Lichess 源码 https://github.com/lichess-org/lila/blob/master/modules/game/src/main/PgnDump.scala ）
+ */
+function fromStandardStart(pgn: string): boolean {
+  const fen = /^\[FEN "([^"]*)"\]/m.exec(pgn)?.[1]
+  return fen === undefined || fen.startsWith(STANDARD_START)
+}
+
 interface LichessGame {
   id: string
   variant: string
@@ -227,6 +240,7 @@ async function lichessGames(
         !LICHESS_UNFINISHED.has(game.status) &&
         game.moves?.trim() &&
         game.pgn &&
+        fromStandardStart(game.pgn) &&
         [game.players.white, game.players.black].some(({ user }) => user?.id === id),
     )
     .slice(0, GAME_LIMIT)
@@ -281,6 +295,7 @@ async function chessComGames(
       if (found.length >= GAME_LIMIT) break
       // 这个接口只有已结束的对局；没有一步棋的棋谱里找不到「1.」
       if (game.rules !== 'chess' || !game.pgn || !/^1\. /m.test(game.pgn)) continue
+      if (!fromStandardStart(game.pgn)) continue
       const mine = username.toLowerCase()
       const side =
         game.black.username.toLowerCase() === mine
@@ -305,6 +320,9 @@ async function chessComGames(
   return found
 }
 
+/** 窗口从第一次请求起算、被拒的不延长，所以等满一个窗口一定可以再用 */
+const VISITOR_LIMITED = `Too many game requests from this internet connection. Try again in ${defaultRateLimitPolicies.chessImport.periodSeconds / 60} minutes, or paste a PGN now.`
+
 /** 取一位玩家最近下完的标准对局 */
 export async function importGames(
   platform: unknown,
@@ -325,8 +343,7 @@ export async function importGames(
     'chessImport',
     `chess-import:ip:${deps.clientIp ?? 'unknown'}`,
   )
-  if (!success)
-    throw new AppError('RATE_LIMITED', 'Too many requests, please try again later', { status: 429 })
+  if (!success) throw new AppError('RATE_LIMITED', VISITOR_LIMITED, { status: 429 })
   const load = platform === 'lichess' ? lichessGames : chessComGames
   const games = await deps.queues[platform].run((hold) => load(name, deps, hold))
   if (games.length === 0)
