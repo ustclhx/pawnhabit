@@ -127,8 +127,16 @@ try {
   for (const path of prerendered) {
     const page = await context.newPage()
     page.on('pageerror', (error) => problems.push(`下一年打开 ${path} 报错：${error.message}`))
-    await page.goto(site.url + path)
-    await page.locator('html[data-hydrated]').waitFor({ state: 'attached' })
+    // 直接用 Playwright 时默认一直等；页面脚本没起来就永远等不到，要有上限并说明是哪一页
+    page.setDefaultTimeout(30_000)
+    try {
+      await page.goto(site.url + path)
+      await page.locator('html[data-hydrated]').waitFor({ state: 'attached' })
+    } catch (error) {
+      throw new Error(
+        `下一年打开 ${site.url + path} 没能完成水合：${error.message}\n已捕获的报错：\n${problems.join('\n') || '无'}`,
+      )
+    }
     await page.close()
   }
 } finally {

@@ -149,6 +149,13 @@ it.each([
   expect(read(fits)).not.toThrow()
 })
 
+it.each([
+  ['checkmate', '8/8/8/8/8/2k5/2q5/K7 b - - 0 100000', '100000... Qb2# 0-1'],
+  ['draw', '8/8/8/8/8/8/1kQ5/7K b - - 0 100000', '100000... Kxc2 1/2-1/2'],
+])('只有终局的计数越界、终局又不用引擎算的照常读：%s', (end, fen, moves) => {
+  expect(parseGame(`[SetUp "1"]\n[FEN "${fen}"]\n\n${moves}`).end).toBe(end)
+})
+
 it('链接只认对局平台的 https 地址', () => {
   const url = (site: string) => parseGame(`[Link "${site}"]\n[Result "1-0"]\n\n1. e4 1-0`).url
   expect(url('https://www.chess.com/game/live/1')).toBe('https://www.chess.com/game/live/1')

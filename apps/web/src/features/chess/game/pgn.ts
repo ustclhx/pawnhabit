@@ -184,7 +184,7 @@ function refusedStart(fen: string): string | null {
   return null
 }
 
-/** 引擎对计数的上限，同样出自 Position::set。计数每步都在涨，整盘的每个局面都要看 */
+/** 引擎对计数的上限，同样出自 Position::set。计数每步都在涨，要送给引擎的局面都得看 */
 function countsTooHigh(fen: string): boolean {
   const [half, full] = fen.split(' ').slice(4)
   return Number(half) > 32_767 || Number(full) > 100_000
@@ -223,11 +223,16 @@ export function parseGame(input: string): ParsedGame {
   if (!first) throw new PgnError('This game has no moves.')
   if (headers.Result === '*' && origin(headers).platform)
     throw new PgnError('This game is not finished. Analysis is for finished games only.')
+  const end = chess.isCheckmate()
+    ? 'checkmate'
+    : chess.isStalemate() || chess.isInsufficientMaterial()
+      ? 'draw'
+      : null
+  // 已经结束的终局不送给引擎，计数越界也不影响分析
+  const searched = [...history.map(({ before }) => before), ...(end ? [] : [chess.fen()])]
   const refused =
     refusedStart(first.before) ??
-    ([first.before, ...history.map(({ after }) => after)].some(countsTooHigh)
-      ? 'The move numbers are too high'
-      : null)
+    (searched.some(countsTooHigh) ? 'The move numbers are too high' : null)
   if (refused)
     throw new PositionError(
       `We cannot analyze this custom starting position. ${refused}. Paste a game with the standard starting position instead.`,
@@ -272,10 +277,6 @@ export function parseGame(input: string): ParsedGame {
     opening: openingName(headers),
     startFen: first.before,
     moves,
-    end: chess.isCheckmate()
-      ? 'checkmate'
-      : chess.isStalemate() || chess.isInsufficientMaterial()
-        ? 'draw'
-        : null,
+    end,
   }
 }
