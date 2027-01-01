@@ -133,6 +133,26 @@ for (const [kind, path] of [
         }),
       '分页',
     ],
+    // R2 按游标翻页，下面两种只有页码分页有
+    ...(kind === 'R2'
+      ? []
+      : [
+          [
+            '第二页重复回送第一页',
+            () =>
+              JSON.stringify({
+                success: true,
+                result: [{ id: 'a', name: 'a', title: 'a', queue_id: 'a', queue_name: 'a' }],
+                result_info: { page: 1, total_count: 2 },
+              }),
+            '分页',
+          ],
+          [
+            '总数类型不对',
+            () => '{"success":true,"result":[],"result_info":{"page":1,"total_count":"2"}}',
+            '分页信息不对',
+          ],
+        ]),
     [
       '名称是空白',
       (r2) =>

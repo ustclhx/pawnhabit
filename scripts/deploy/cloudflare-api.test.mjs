@@ -536,3 +536,54 @@ for (const kind of KINDS)
     const [kept] = await paged([pageOf(kind, [' spaced '])]).client.list(kind)
     assert.equal(kept.name, ' spaced ')
   })
+
+for (const kind of ['kv', 'queue', 'hyperdrive']) {
+  test(`${kind} list: a repeated page is not counted towards the total`, async () => {
+    // 页码照抄第一页，或页码对但内容重复，或两页都没给页码
+    for (const [first, second] of [
+      [1, 1],
+      [1, 2],
+      [undefined, undefined],
+    ]) {
+      const page = (number) => pageOf(kind, ['a'], { page: number, total_count: 2 })
+      const { client, queries } = paged([page(first), page(second)])
+      await assert.rejects(client.list(kind), /列表失败：分页(内容重复|信息不对)/)
+      assert.equal(queries.length, 2)
+    }
+    await assert.rejects(
+      paged([pageOf(kind, ['a'], { page: 2 })]).client.list(kind),
+      /分页信息不对/,
+    )
+  })
+
+  test(`${kind} list: absent paging fields are fine, damaged ones are not`, async () => {
+    for (const info of [undefined, null, {}, { page: 1 }, { per_page: 20 }, { total_count: 1 }])
+      assert.equal((await paged([pageOf(kind, ['a'], info)]).client.list(kind)).length, 1)
+    assert.deepEqual(
+      await paged([pageOf(kind, [], { page: 1, per_page: 0, total_count: 0 })]).client.list(kind),
+      [],
+    )
+    for (const info of [
+      'x',
+      [],
+      { page: '1' },
+      { per_page: '20' },
+      { per_page: -1 },
+      { total_count: '2' },
+      { total_count: null },
+      { total_count: -1 },
+      { total_count: 0.5 },
+      { total_pages: '1' },
+      { total_pages: -1 },
+    ])
+      await assert.rejects(
+        paged([pageOf(kind, [], info)]).client.list(kind),
+        /分页信息不对/,
+        JSON.stringify(info),
+      )
+    await assert.rejects(
+      paged([pageOf(kind, ['a', 'b'], { per_page: 1 })]).client.list(kind),
+      /分页信息不对/,
+    )
+  })
+}
