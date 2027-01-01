@@ -1,51 +1,51 @@
-// 巡检的轮次、判定与摘要。一轮里任一项没过就隔 1 分钟只重查没过的项，连续 3 轮没过才算故障。
+// 巡检的轮次、判定与摘要。有项没过就隔 1 分钟只重查没过的项；一项连续 3 轮都确认没过才算故障。
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { parseSiteIndexable, SITE_INDEXABLE_SOURCE, siteIndexable } from '../lib/site-indexable.mjs'
+import { parseSiteIndexable, SITE_INDEXABLE_SOURCE } from '../lib/site-indexable.mjs'
 import { CONTROLS, checks, healthBody, SITE } from './checks.project.mjs'
 
 /** 固定的浏览器式标识。不能带任何爬虫名字：前置按名字把请求记进访问统计（features/analytics/crawler-hits.ts） */
 export const USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0 Safari/537.36 PawnHabitPatrol/1.0'
 
+export const EXIT = { quiet: 10, wake: 11 }
 const ROUNDS = 3
 export const ROUND_GAP_MS = 60_000
 /** 导入要在全站队伍里排队（最多约 30 秒）再向对局平台取数（约 20 秒） */
 export const TIMEOUTS = { page: 15_000, import: 60_000, control: 10_000 }
-/** 整个脚本的时限：装得下每个请求都超时的 3 轮，并短于 docs/runbooks/patrol.md 建议的 precheck 限时 */
+/** 脚本自己的时限：装得下每个请求都超时的 3 轮，并短于启动器的限时 */
 export const TOTAL_MS = { hourly: 240_000, daily: 420_000 }
+const MAX_BODY_BYTES = 5_000_000
 const LOG_LINES = 200
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const MODE_NAMES = { hourly: '每小时巡检', daily: '每日巡检' }
 
-/** 按线上那一版代码里的开关判断：本地检出可能落后或领先于线上。本地没有那个提交时退回本地文件 */
+/** 线上那一版代码里的收录开关。本地读不到那次提交时返回 undefined：本地检出可能落后或领先，不能代替 */
 export function deployedIndexable(version, root = ROOT) {
-  if (/^[0-9a-f]{40}$/.test(version ?? '')) {
-    try {
-      return parseSiteIndexable(
-        execFileSync('git', ['-C', root, 'show', `${version}:${SITE_INDEXABLE_SOURCE}`], {
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'ignore'],
-          timeout: 5_000,
-        }),
-      )
-    } catch {
-      // 用本地文件
-    }
+  if (!/^[0-9a-f]{40}$/.test(version ?? '')) return undefined
+  try {
+    return parseSiteIndexable(
+      execFileSync('git', ['-C', root, 'show', `${version}:${SITE_INDEXABLE_SOURCE}`], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 5_000,
+      }),
+    )
+  } catch {
+    return undefined
   }
-  return siteIndexable(root)
 }
 
 /**
  * GET 一次，不跟随跳转。有 HTTP_PROXY / HTTPS_PROXY 时走代理，没有就直连。
- * 不抛错：连不上时返回 status 0 和原因。
+ * 不抛错：没拿到应答时返回 status 0；`refused` 表示代理明确拒绝了建立连接。
  */
-function requester(rewrite, signal) {
+export function requester(rewrite, signal) {
   const agents = {
     'http:': new http.Agent({ proxyEnv: process.env }),
     'https:': new https.Agent({ proxyEnv: process.env }),
@@ -54,12 +54,15 @@ function requester(rewrite, signal) {
     new Promise((resolve) => {
       const target = new URL(rewrite(url))
       const timeout = AbortSignal.timeout(timeoutMs)
+      const empty = { headers: {}, body: Buffer.alloc(0) }
       const lost = (error) =>
         resolve({
+          ...empty,
           status: 0,
-          headers: {},
-          body: '',
-          error: timeout.aborted ? '超时' : `网络错误 ${error?.code ?? error?.name ?? '未知'}`,
+          timedOut: timeout.aborted,
+          code: error?.code ?? error?.name,
+          refused:
+            error?.code === 'ERR_PROXY_TUNNEL' && error.statusCode >= 400 && error.statusCode < 500,
         })
       const request = (target.protocol === 'https:' ? https : http).request(
         target,
@@ -72,16 +75,19 @@ function requester(rewrite, signal) {
           signal: AbortSignal.any([signal, timeout]),
         },
         (response) => {
+          const { statusCode: status, headersDistinct: headers } = response
           const chunks = []
-          response.on('data', (chunk) => chunks.push(chunk))
+          let size = 0
+          response.on('data', (chunk) => {
+            size += chunk.length
+            if (size <= MAX_BODY_BYTES) return chunks.push(chunk)
+            resolve({ ...empty, status, headers, tooBig: true })
+            request.destroy()
+          })
           response.on('error', lost)
           response.on('close', () => {
             if (!response.complete) return lost()
-            resolve({
-              status: response.statusCode,
-              headers: response.headersDistinct,
-              body: Buffer.concat(chunks).toString('utf8'),
-            })
+            resolve({ status, headers, body: Buffer.concat(chunks) })
           })
         },
       )
@@ -90,9 +96,8 @@ function requester(rewrite, signal) {
     })
 }
 
-/** 查一轮：同一地址一轮只请求一次 */
-async function runRound(pending, { request, timeouts, indexableAt, now }) {
-  const at = now()
+/** 查一轮，结果边查边记进 `round`：到时限时已经看到的不丢。同一地址一轮只请求一次 */
+async function runRound(round, pending, { request, timeouts, indexableAt, notes }) {
   const seen = new Map()
   const get = (url, timeoutMs = timeouts.page) => {
     if (!seen.has(url)) seen.set(url, request(url, timeoutMs))
@@ -100,20 +105,21 @@ async function runRound(pending, { request, timeouts, indexableAt, now }) {
   }
   let mark
   const indexable = () => {
-    mark ??= get(`${SITE}/api/health`).then((response) =>
-      indexableAt(healthBody(response)?.version),
-    )
+    mark ??= get(`${SITE}/api/health`).then((response) => {
+      const value = indexableAt(healthBody(response)?.version)
+      if (value === undefined) notes.add('收录标记这次没查：读不到线上那一版代码里的开关。')
+      return value
+    })
     return mark
   }
-  const results = await Promise.all(
-    pending.map(async (check) => ({
-      check,
-      ...(await check.run({ get, indexable, importTimeoutMs: timeouts.import })),
-    })),
+  await Promise.all(
+    pending.map(async (check) => {
+      const result = await check.run({ get, indexable, importTimeoutMs: timeouts.import })
+      if (result?.note) notes.add(result.note)
+      round.results.set(check, result?.kind || result?.unchecked ? result : undefined)
+    }),
   )
-  const failures = results.filter((result) => result.seen)
-  const skipped = results.flatMap((result) => result.skipped ?? [])
-  if (failures.length === 0) return { at, failures, skipped, offline: false, unreachable: [] }
+  if (![...round.results.values()].some((result) => result?.kind === 'unreached')) return
 
   const controls = await Promise.all(
     CONTROLS.map(async (control) => ({
@@ -121,18 +127,20 @@ async function runRound(pending, { request, timeouts, indexableAt, now }) {
       reached: control.ok(await request(control.url, timeouts.control)),
     })),
   )
-  // Cloudflare 对照不通，或其他对照全都不通：是本机到外面的网络有问题
-  const online =
-    controls.some((control) => control.cloudflare && control.reached) &&
-    controls.some((control) => !control.cloudflare && control.reached)
-  return {
-    at,
-    failures,
-    skipped,
-    offline: !online,
-    unreachable: controls.filter((control) => !control.reached).map((control) => control.name),
-  }
+  const secure = controls.filter((control) => !control.plain)
+  // Cloudflare 对照不通，或其他对照全都不通：分不清是本机网络还是网站
+  round.online =
+    secure.some((control) => control.cloudflare && control.reached) &&
+    secure.some((control) => !control.cloudflare && control.reached)
+  round.plainOnline = controls.some((control) => control.plain && control.reached)
+  round.unreachable = controls.filter((control) => !control.reached).map((control) => control.name)
 }
+
+const confirmed = (result, round) =>
+  ['site', 'limit', 'source'].includes(result?.kind) ||
+  (result?.kind === 'unreached' &&
+    round.online === true &&
+    (!result.plain || round.plainOnline === true))
 
 const pad = (number) => String(number).padStart(2, '0')
 const clock = (date) =>
@@ -143,91 +151,129 @@ function stamp(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock(date)} ${zone}`
 }
 
+/** 有过没通过或没查成记录的项，带上每一轮看到的 */
+function history(all, rounds) {
+  return all.flatMap((check) => {
+    const seen = rounds.flatMap((round, index) =>
+      round.results.has(check) ? [{ round, index, result: round.results.get(check) }] : [],
+    )
+    if (!seen.some(({ result }) => result)) return []
+    const last = seen.at(-1).result
+    const state = !last
+      ? '恢复'
+      : seen.length === ROUNDS && seen.every(({ result, round }) => confirmed(result, round))
+        ? '故障'
+        : '没查成'
+    return [{ check, seen, state }]
+  })
+}
+
+/** 没连上又没能确认时，说明缺的是什么依据 */
+function doubt(result, round) {
+  if (result.kind !== 'unreached' || confirmed(result, round)) return ''
+  if (round.online === undefined) return '；对照网站还没查完'
+  return `；对照网站 ${round.unreachable.join('、')} 也打不开，分不清是本机网络还是网站`
+}
+
+const only = (entry, ...kinds) => entry.seen.every(({ result }) => kinds.includes(result?.kind))
+
+function section(entry, { analysisOk }) {
+  const { check, seen, state } = entry
+  const lines = [`## ${check.name}${state === '没查成' ? '（没能确认）' : ''}`]
+  if (only(entry, 'unreached', 'proxy'))
+    lines.push(`如果是网站的问题，访客受的影响：${check.impact}`)
+  else lines.push(`访客受什么影响：${check.impact}`)
+  if (state === '故障') {
+    if (only(entry, 'unreached'))
+      lines.push('这台电脑连不上本站，别的网站正常；可能是网站，也可能是本机代理单独断开了它。')
+    else if (only(entry, 'limit')) lines.push('这是对方在限流，不是本站坏了。')
+    else if (only(entry, 'limit', 'source'))
+      lines.push('可能是对方平台出问题，也可能是本站和它之间的网络，还不能确定。')
+    if (check.importer && analysisOk) lines.push('分析页正常，粘贴棋谱仍然可以用。')
+  }
+  for (const { round, index, result } of seen) {
+    const said = result ? `${result.seen ?? result.unchecked}${doubt(result, round)}` : '通过'
+    lines.push(`- 第 ${index + 1} 次（${clock(round.at)}）：${said}`)
+  }
+  lines.push(`复核地址：${check.url}`)
+  return lines.join('\n')
+}
+
+function title(result, faults) {
+  if (result === '超时') return '巡检超时，没能确认网站状态'
+  if (result === '没查成') return '这次没查成'
+  if (result === '正常') return '网站正常'
+  const all = (...kinds) => faults.every((entry) => only(entry, ...kinds))
+  if (all('unreached')) return '这台电脑连不上本站'
+  if (all('limit')) return '对局平台在限流，按用户名导入暂时用不了'
+  if (all('limit', 'source')) return '没能从对局平台取到对局'
+  return '网站有故障'
+}
+
+function report({ result, mode, at, entries, notes, since }) {
+  const faults = entries.filter((entry) => entry.state === '故障')
+  const open = entries.filter((entry) => entry.state !== '恢复')
+  const recovered = entries.filter((entry) => entry.state === '恢复')
+  const analysisOk = !open.some((entry) => entry.check.analysis)
+  const lead = {
+    正常: '',
+    没查成: '下面这些项没能确认好坏，不算网站故障，下次巡检再查。',
+    超时: `脚本在时限内没能查完 ${ROUNDS} 次，不能确认网站状态。${
+      open.length > 0 ? '下面是已经看到的情况。' : '还没有看到任何一项出问题的结果。'
+    }`,
+    故障: `从几点开始：${clock(at)} 起连续查了 ${ROUNDS} 次都没通过（每次查完隔 1 分钟再查）。${
+      since ? `\n更早的巡检从 ${since} 起就在报故障。` : ''
+    }`,
+  }[result]
+  return [
+    `# 巡检结果：${title(result, faults)}`,
+    `入口：${MODE_NAMES[mode]}（${mode}）\n时间：${stamp(at)}（本机时间）`,
+    lead,
+    ...open.map((entry) => section(entry, { analysisOk })),
+    recovered.length > 0
+      ? `一时没过、复查后已恢复：${recovered
+          .map(
+            ({ check, seen }) =>
+              `${check.name}（${seen[0].result.seen ?? seen[0].result.unchecked}）`,
+          )
+          .join('；')}`
+      : '',
+    ...notes,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/** 先写临时文件再改名，读的人看不到写了一半的内容 */
+function replace(file, text) {
+  const draft = `${file}.${process.pid}.tmp`
+  writeFileSync(draft, text)
+  renameSync(draft, file)
+}
+
 function readLog(file) {
   try {
     return readFileSync(file, 'utf8').split('\n').filter(Boolean)
-  } catch (error) {
-    if (error.code === 'ENOENT') return []
-    throw error
+  } catch {
+    return []
   }
 }
 
-/** 同一入口之前连续报故障时，最早那一次的时间；中间「没查成」的不打断 */
+/** 同一入口之前连续报故障时，最早那一次的时间；没查成和超时不打断 */
 function faultSince(lines, mode) {
   let since
   for (const line of lines.toReversed()) {
     const [at, entry, result] = line.split('\t')
-    if (entry !== mode || result === '没查成') continue
+    if (entry !== mode || result === '没查成' || result === '超时') continue
     if (result !== '故障') break
     since = at
   }
   return since
 }
 
-const describe = (failure) => `${failure.check.name}：${failure.seen}`
-
-function faultReport(rounds, { mode, since }) {
-  const last = rounds.at(-1)
-  const platformOnly = last.failures.every((failure) => failure.platform)
-  const parts = [
-    `# 巡检结果：${platformOnly ? '网站本身正常，对局平台那边出了问题' : '网站有故障'}`,
-    `查的时间：${stamp(rounds[0].at)}（本机时间），${MODE_NAMES[mode]}`,
-    `从几点开始：${clock(rounds[0].at)} 起连续查了 ${rounds.length} 次都没恢复（每次间隔 1 分钟）。${
-      since ? `\n更早的巡检从 ${since} 起就在报故障。` : ''
-    }`,
-    '同时对照网站能打开，不是这台电脑断网。',
-    rounds.length < ROUNDS ? '网站响应太慢，在时限内没能查完 3 次。' : '',
-  ]
-  for (const failure of last.failures) {
-    const { name, impact, platformName } = failure.check
-    parts.push(
-      [
-        `## ${name}`,
-        ...(failure.platform ? [`这是 ${platformName} 那边的问题，不是本站坏了。`] : []),
-        `访客受什么影响：${impact}`,
-        ...rounds.map(
-          (round, index) =>
-            `- 第 ${index + 1} 次（${clock(round.at)}）：${round.failures.find((item) => item.check === failure.check).seen}`,
-        ),
-      ].join('\n'),
-    )
-  }
-  return parts.filter(Boolean).join('\n\n')
-}
-
-function uncheckedReport(rounds, { mode }) {
-  const lines = rounds.map((round, index) => {
-    const names = round.failures.map((failure) => failure.check.name).join('、')
-    const network = round.offline
-      ? `本机网络没查成（对照网站 ${round.unreachable.join('、')} 也打不开）`
-      : '对照网站正常'
-    return `- 第 ${index + 1} 次（${clock(round.at)}）：没过的项：${names}；${network}`
-  })
-  return [
-    '# 巡检结果：这次没查成',
-    `查的时间：${stamp(rounds[0].at)}（本机时间），${MODE_NAMES[mode]}`,
-    '这台电脑的网络或脚本时限不够，没法判断网站好坏，下次巡检再查。',
-    lines.join('\n'),
-  ].join('\n\n')
-}
-
-function normalReport(rounds, { mode }) {
-  const last = rounds.at(-1)
-  return [
-    '# 巡检结果：网站正常',
-    `查的时间：${stamp(rounds[0].at)}（本机时间），${MODE_NAMES[mode]}`,
-    rounds.length > 1
-      ? `前面有项目一时没过，复查后已恢复。第 1 次看到的：${rounds[0].failures.map(describe).join('；')}`
-      : '',
-    ...last.skipped,
-  ]
-    .filter(Boolean)
-    .join('\n\n')
-}
-
 /**
- * 跑一次巡检，返回退出码：0 = 唤醒 bot，1 = 不唤醒。
- * `rewrite`、`gapMs`、`timeouts`、`totalMs`、`indexableAt` 供测试用本地假服务替换。
+ * 跑一次巡检，返回 {@link EXIT} 里的退出码。
+ * `rewrite`、`gapMs`、`timeouts`、`totalMs`、`indexableAt`、`write` 供测试用本地假服务替换。
  */
 export async function patrol(
   mode,
@@ -238,7 +284,6 @@ export async function patrol(
     timeouts = TIMEOUTS,
     totalMs = TOTAL_MS[mode],
     indexableAt = deployedIndexable,
-    now = () => new Date(),
     write = (text) => process.stdout.write(text),
   },
 ) {
@@ -246,48 +291,56 @@ export async function patrol(
   const stop = new AbortController()
   const timer = setTimeout(() => stop.abort(), totalMs)
   const expired = new Promise((resolve) => stop.signal.addEventListener('abort', () => resolve()))
-  const context = { request: requester(rewrite, stop.signal), timeouts, indexableAt, now }
+  const notes = new Set()
+  const context = { request: requester(rewrite, stop.signal), timeouts, indexableAt, notes }
 
+  const all = checks(mode)
   const rounds = []
-  let pending = checks(mode)
-  const skipped = []
-  try {
-    while (rounds.length < ROUNDS) {
-      if (rounds.length > 0) await sleep(gapMs, undefined, { signal: stop.signal }).catch(() => {})
-      if (stop.signal.aborted) break
-      const round = await Promise.race([runRound(pending, context), expired])
-      if (!round) break
+  let pending = all
+  let timedOut = false
+  const started = new Date()
+  while (pending.length > 0 && rounds.length < ROUNDS && !timedOut) {
+    if (rounds.length > 0) await sleep(gapMs, undefined, { signal: stop.signal }).catch(() => {})
+    if (!stop.signal.aborted) {
+      const round = { at: new Date(), results: new Map() }
       rounds.push(round)
-      skipped.push(...round.skipped)
-      if (round.failures.length === 0) break
-      pending = round.failures.map((failure) => failure.check)
+      await Promise.race([runRound(round, pending, context), expired])
+      // 到时限时留下这一刻已经查到的；之后被取消的请求不算
+      round.results = new Map(round.results)
+      pending = pending.filter((check) => round.results.get(check)?.kind)
     }
-  } finally {
-    clearTimeout(timer)
+    timedOut = stop.signal.aborted
   }
-  if (rounds.length === 0) throw new Error(`超过 ${totalMs / 1000} 秒还没查完第一轮`)
+  clearTimeout(timer)
 
-  const last = rounds.at(-1)
-  last.skipped = skipped
-  // 到时限只查完两轮时，两轮都确认没过就按故障处理
-  const result =
-    last.failures.length === 0
-      ? '正常'
-      : rounds.length >= 2 && rounds.every((round) => !round.offline)
-        ? '故障'
-        : '没查成'
+  const entries = history(all, rounds)
+  const result = timedOut
+    ? '超时'
+    : entries.some((entry) => entry.state === '故障')
+      ? '故障'
+      : entries.some((entry) => entry.state === '没查成')
+        ? '没查成'
+        : '正常'
 
-  mkdirSync(outDir, { recursive: true })
   const logFile = join(outDir, 'patrol.log')
   const log = readLog(logFile)
-  const report = { 正常: normalReport, 故障: faultReport, 没查成: uncheckedReport }[result]
-  const text = `${report(rounds, { mode, since: faultSince(log, mode) })}\n`
-  writeFileSync(join(outDir, 'report.md'), text)
-  // 恢复了的也记下第 1 次看到什么，偶发问题能从日志里数出来
-  const noted = result === '正常' ? (rounds.length > 1 ? rounds[0].failures : []) : last.failures
-  const detail = [...noted.map(describe), ...skipped].join('；')
-  const line = [stamp(rounds[0].at), mode, result, detail].join('\t').trimEnd()
-  writeFileSync(logFile, `${[...log, line].slice(-LOG_LINES).join('\n')}\n`)
+  const text = `${report({ result, mode, at: rounds[0]?.at ?? started, entries, notes, since: faultSince(log, mode) })}\n`
   write(text)
-  return result === '故障' ? 0 : 1
+  mkdirSync(outDir, { recursive: true })
+  replace(join(outDir, `report-${mode}.md`), text)
+  try {
+    // 恢复了的也记下第 1 次看到什么，偶发问题能从日志里数出来
+    const detail = [
+      ...entries.map(({ check, seen, state }) => {
+        const first = seen.find(({ result: observed }) => observed).result
+        return `${state} ${check.name}：${first.seen ?? first.unchecked}${first.detail ? `［${first.detail}］` : ''}`
+      }),
+      ...notes,
+    ].join('；')
+    const line = [stamp(rounds[0]?.at ?? started), mode, result, detail.replace(/\s+/g, ' ')]
+    replace(logFile, `${[...log, line.join('\t').trimEnd()].slice(-LOG_LINES).join('\n')}\n`)
+  } catch {
+    // 日志只是留痕，写不进去不改变结论
+  }
+  return result === '故障' || result === '超时' ? EXIT.wake : EXIT.quiet
 }
