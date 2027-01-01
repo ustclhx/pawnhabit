@@ -551,8 +551,12 @@ test('pvuv: config resolves to the expected site for the checked host, absent wh
     (await check(inline(single) + xuanxueLoader, { pvuvSite: 'site_own' })).join(),
     /found 2 pvuv loaders \(f\.js\), expected at most one/,
   )
-  // 项目自有的单个加载器（迁移前）不触发模板的检查
-  assert.deepEqual(await check(ownLoader, {}), [])
+  // 本环境没有 pvuv：任何一个加载器都不放行，静态脚本与内联加载器一样
+  for (const loader of [ownLoader, tag])
+    assert.match(
+      (await check(loader, {})).join(),
+      /pvuv loader \(f\.js\) present but this environment has no pvuv site/,
+    )
 
   assert.match((await isolationProblems({}, { pvuvSites: 'bad' })).join(), /PVUV_SITES/)
 })
@@ -690,14 +694,15 @@ test('gate expectations for pvuv follow the env vars and turn off only with anal
   const on = ['site_fb', 'own.example=site_own']
   assert.deepEqual(await expected("features: { analytics: 'plausible' }"), on)
   assert.deepEqual(await expected("features: { analytics: 'posthog' }"), on)
+  assert.deepEqual(await expected("features: { analytics: 'pvuv' }"), on)
   assert.deepEqual(await expected('features: { blog: true }'), on)
   assert.deepEqual(await expected('features: { analytics: false }'), ['', ''])
-  // 本仓库自己的配置：实际存在的环境（不带预发的项目只有 production）都为空值
+  // 本仓库自己的配置：实际存在的环境（不带预发的项目只有 production）只按域名映射，不留兜底
   const own = parseJsonc(
     await readFile(new URL('../../apps/web/wrangler.jsonc', import.meta.url), 'utf8'),
   )
   for (const environment of ['staging', 'production'].filter((name) => own.env?.[name])) {
     const { pvuvSite, pvuvSites } = expectedFromWrangler(environment)
-    assert.deepEqual([pvuvSite, pvuvSites], ['', ''])
+    assert.deepEqual([pvuvSite, pvuvSites], ['', 'pawnhabit.com=x72RADX2'])
   }
 })

@@ -13,12 +13,18 @@ import { templateConfig } from '../../server/template-config.ts'
 
 type EventsQueue = Pick<QueueProducer<unknown>, 'send'>
 
+/** 首触归因与服务端事件是否开启：关闭统计或只开 pvuv 页面统计时都没有 */
+function attributionEnabled() {
+  const { analytics } = templateConfig.features
+  return analytics !== false && analytics !== 'pvuv'
+}
+
 /** 业务已提交后才投递；失败只记日志，付款与注册的真相仍在数据库。 */
 export async function enqueueServerAnalytics(
   queue: EventsQueue | undefined,
   analytics: ServerAnalyticsEvent,
 ) {
-  if (!queue || templateConfig.features.analytics === false) return
+  if (!queue || !attributionEnabled()) return
   try {
     await queue.send(withRequestId({ v: 1, analytics }))
   } catch {
@@ -44,7 +50,7 @@ export function createSignUpRecorder(options: {
   clientIp?: string | null | undefined
 }) {
   return async (user: { readonly id: string }, headers?: Headers) => {
-    if (templateConfig.features.analytics === false) return
+    if (!attributionEnabled()) return
     // 与浏览器端同一隐私边界：设置 GPC / DNT 的访客不进入分析系统。
     if (headers?.get('sec-gpc') === '1' || headers?.get('dnt') === '1') return
     const touch = parseFirstTouch(readCookie(headers?.get('cookie'), FIRST_TOUCH_COOKIE))

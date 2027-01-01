@@ -128,6 +128,8 @@ export function isPrerenderedPath(
   rules: PrerenderRules = PROJECT_RULES,
 ): boolean {
   if (!config.marketing.enabled) return false
+  // 带片段的链接（/#pvuv-ignore）与原页面是同一份文件，不再抓一遍
+  if (path.includes('#')) return false
   const delocalized = routePath(path, locales)
   if (delocalized === '/') return true
   // 链接里带参数的登录地址（?redirect=）不单独抓取：同名文件会被带参数的那一份覆盖

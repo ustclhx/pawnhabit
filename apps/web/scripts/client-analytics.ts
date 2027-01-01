@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import type { TemplateConfig } from '@pawnhabit/config'
+import { clarityEnabled } from '@pawnhabit/config/analytics'
 import { normalizePath, type Plugin } from 'vite'
 
 type AnalyticsConfig = {
@@ -17,7 +18,7 @@ export function bundledAnalytics({ features, analytics }: AnalyticsConfig) {
       features.analytics === 'posthog' &&
       analytics.posthogKey.trim() !== '' &&
       analytics.posthogHost.trim() !== '',
-    CLARITY_BUNDLED: /^[a-z0-9]+$/i.test(analytics.clarityProjectId.trim()),
+    CLARITY_BUNDLED: clarityEnabled({ features, analytics }),
     CLOUDFLARE_BUNDLED: analytics.cloudflareToken.trim() !== '',
   }
 }

@@ -92,6 +92,7 @@ describe('浏览器生产包按配置裁掉没启用的统计', () => {
       config(CLARITY),
       { ...none, clarity: true, clarityGate: true, tokenAddress: true },
     ],
+    ['只开 pvuv、残留 Clarity 项目 ID', config(CLARITY, 'pvuv'), none],
     ['只开 Cloudflare', config(CLOUDFLARE), { ...none, cloudflare: true, tokenAddress: true }],
     [
       '三项全开',

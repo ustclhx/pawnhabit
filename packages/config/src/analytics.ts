@@ -1,3 +1,6 @@
+/** `features.analytics` 的取值；`pvuv` 只开页面统计，没有产品漏斗与首触归因（docs/analytics.md §8）。 */
+export type AnalyticsTool = 'plausible' | 'posthog' | 'pvuv' | false
+
 /** 浏览器可见的 Plausible 配置：按环境取值，staging 与生产使用各自的 site（docs/analytics.md）。 */
 export interface PlausibleSite {
   /**
@@ -67,7 +70,7 @@ export function resolvePlausibleSite(
 
 /** 模板关闭、未配置、映射无法解析或地址非法时返回 null，调用方不注入脚本也不发送事件。 */
 export function plausibleSite(
-  analytics: 'plausible' | 'posthog' | false,
+  analytics: AnalyticsTool,
   env: {
     PLAUSIBLE_DOMAIN?: string | undefined
     PLAUSIBLE_HOST?: string | undefined
@@ -105,12 +108,12 @@ export interface PvuvSite {
 }
 
 /**
- * 可选的 pvuv.ai 页面统计（add-growth-autoprovision 决策 7）。pvuv 是附加的流量统计，不参与 features.analytics 的单选，
- * 但同样随 `features.analytics = false` 关闭。映射与 PLAUSIBLE_SITES 共用一个解析器；
+ * 可选的 pvuv.ai 页面统计（add-growth-autoprovision 决策 7）。pvuv 可以附加在 features.analytics 选定的漏斗工具上，
+ * 也可以单独用（`'pvuv'`）；同样随 `features.analytics = false` 关闭。映射与 PLAUSIBLE_SITES 共用一个解析器；
  * 未配置、映射或 site id 格式错误时返回 null：页面不输出配置、CSP 不放行 pvuv。
  */
 export function pvuvSite(
-  analytics: 'plausible' | 'posthog' | false,
+  analytics: AnalyticsTool,
   env: { PVUV_SITE?: string | undefined; PVUV_SITES?: string | undefined },
 ): PvuvSite | null {
   if (analytics === false) return null
@@ -119,4 +122,15 @@ export function pvuvSite(
   if ('error' in parsed || (fallback && !SITE_PATTERN.test(fallback))) return null
   if (!fallback && Object.keys(parsed.sites).length === 0) return null
   return { fallback, sites: parsed.sites }
+}
+
+/** Clarity 是否启用，构建、安全策略与浏览器共用这一处判断：项目 ID 格式正确，且不是只开 pvuv 的站（残留的 ID 不生效） */
+export function clarityEnabled(config: {
+  features: { analytics: AnalyticsTool }
+  analytics: { clarityProjectId: string }
+}): boolean {
+  return (
+    config.features.analytics !== 'pvuv' &&
+    /^[a-z0-9]+$/i.test(config.analytics.clarityProjectId.trim())
+  )
 }

@@ -21,13 +21,14 @@ vi.mock('@tanstack/react-start/server', async (original) => ({
 }))
 vi.mock('@pawnhabit/shared/log', () => ({ log: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 
+const vars: Record<string, string> = { APP_URL: 'https://example.test' }
 const failing = () => {
   throw new Error('connect ECONNREFUSED')
 }
 vi.mock('../../server/runtime.ts', async (original) => ({
   ...(await original<typeof import('../../server/runtime.ts')>()),
   getWebRuntime: () => ({
-    config: { APP_URL: 'https://example.test' },
+    config: vars,
     get db() {
       return failing()
     },
@@ -54,9 +55,14 @@ describe('根 loader 在数据库与认证故障时降级（public-site-availabi
     })
   })
 
-  it('本站不接统计：loader 只返回站点地址', async () => {
-    const data = await load()
-    // 根加载数据不含统计配置与会话相关内容
-    expect(Object.keys(data).sort()).toEqual(['appUrl'])
+  it('loader 只返回站点地址与公开的 pvuv 站点，没有其他统计与会话相关内容', async () => {
+    expect(await load()).toEqual({ appUrl: 'https://example.test', pvuv: null })
+    vars.PVUV_SITES = 'example.test=site_own'
+    vars.PLAUSIBLE_DOMAIN = 'acme'
+    vars.PLAUSIBLE_HOST = 'https://plausible.example'
+    expect(await load()).toEqual({
+      appUrl: 'https://example.test',
+      pvuv: { fallback: '', sites: { 'example.test': 'site_own' } },
+    })
   })
 })

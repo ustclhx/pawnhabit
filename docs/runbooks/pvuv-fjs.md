@@ -79,6 +79,8 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
      `identify` 不受它限制（模板从不调用）。它只会让上报变少，核对时确认没有变成绕过 `data-exclude` 或改写的入口。
    - **点击触发的自定义事件**：`data-pvuv-event` 属性；12-25 版起没有这个属性时也认 `plausible-event-name=<事件名>`、`plausible-event-<键>=<值>` 类名（Plausible 的点击标记写法，`=` 也可写成 `--`）。
      只读类名与属性，不读输入内容，事件与其他自定义事件一样经改写函数。新增触发写法时确认仍走同一个发送函数。
+   - **不用 Cookie**：`data-cookieless="always"` 下仍不写 Cookie、localStorage、sessionStorage（`#pvuv-ignore` 除外），收集的项目没有超出隐私政策「访问统计」一节。
+   - **事件与字段**：只开 pvuv 的站按 `pvuv-only.ts` 的清单发，新出现的事件、字段不会外发；确有用处才加进清单，并同步隐私政策。
    - **加载位置**：是否新增需要的 `data-*` 属性或改变 `currentScript` 的读取。
 3. 有行为变化时先改代码与测试；无论有没有行为变化，都运行下面的 pvuv e2e。
 4. 确认无误后更新哈希：把 `scripts/check-pvuv-fjs.mjs` 的 `PVUV_FJS_SHA256` 改为新值，注释里写复核日期与字节数，
@@ -96,6 +98,14 @@ pvuv.ai 的统计脚本 `https://www.pvuv.ai/f.js` 是远程脚本，随时可�
 `apps/web/e2e/pvuv.spec.ts` 用真实 f.js 验证改写闸：开发服务器启用 `PVUV_SITE`，测试时从 `www.pvuv.ai` 只读下载 f.js，
 拦截发往 `in.pvuv.ai` 的上报（返回 204，不向真实服务上报），断言上报正文不含令牌、邀请 id 与邮箱，地址字段只剩 origin + 路径，
 丢弃计数为 0。场景与反向对照见 设计说明（模板维护资料；请为本项目建立相应记录） 决策 7 的「验证」一段。
+
+只开 pvuv 的站（`features.analytics: 'pvuv'`，本站）改跑 `pvuv-cookieless.spec.ts`：上面这套用到登录页、首触 Cookie 与产品事件，这类站没有。它平时在 CI 里用替身脚本，
+核对真实脚本时先下载、再本地回放，上报同样被拦下：
+
+```sh
+curl -s https://www.pvuv.ai/f.js -o "$TMPDIR/f.js"
+PVUV_FJS="$TMPDIR/f.js" pnpm --filter @pawnhabit/web exec playwright test -c playwright.accountless.config.ts pvuv-cookieless
+```
 
 **必须运行的时机**：
 

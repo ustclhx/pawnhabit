@@ -22,7 +22,7 @@ vi.mock('@tanstack/react-start', async (original) => ({
     return fn
   },
 }))
-// 本站不接任何统计。模板的统计配置（站点编号、Cloudflare 令牌）全部填上，根布局也不能输出外发脚本
+// 本站只接 pvuv。模板的其他统计配置（Plausible 站点、Cloudflare 令牌、Clarity 项目）全部填上，根布局也不能输出它们的脚本
 vi.mock('../../server/template-config.ts', async (original) => {
   const { templateConfig } = await original<typeof import('../../server/template-config.ts')>()
   return {
@@ -37,7 +37,11 @@ vi.mock('../../server/template-config.ts', async (original) => {
     },
   }
 })
-vi.mock('../seo/origin.functions.ts', () => ({ getSeoOrigin: vi.fn() }))
+vi.mock('../seo/origin.functions.ts', () => ({ getSeoOrigin: vi.fn(), getAnalyticsSites: vi.fn() }))
+vi.mock('../../server/request-path.server.ts', () => ({
+  requestedPath: () => undefined,
+  requestedSearch: () => '',
+}))
 
 import { baseLocale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
 import { Route } from '../../routes/__root.tsx'
@@ -63,7 +67,7 @@ async function headScripts(side: 'server' | 'client', pathname: string) {
   }
 }
 
-it('配了统计参数，根布局各语言、两端仍只输出同一条主题脚本，不加载统计模块', async () => {
+it('配了其他统计的参数，根布局各语言、两端仍只输出主题脚本与公开页的 pvuv 配置', async () => {
   try {
     for (const locale of locales) {
       overwriteGetLocale(() => locale)
@@ -76,9 +80,13 @@ it('配了统计参数，根布局各语言、两端仍只输出同一条主题�
         '/admin/users',
       ]) {
         const scripts = await headScripts('server', pathname)
-        expect(scripts, `${locale} ${pathname}`).toHaveLength(1)
+        const open = !/^\/(?:s|app|admin)\//.test(pathname)
+        expect(scripts, `${locale} ${pathname}`).toHaveLength(open ? 2 : 1)
         expect(scripts[0]).toMatch(/"children":"[^"]/)
         expect(scripts[0]).not.toMatch(/https?:|"src"/)
+        // 只是不执行的配置，脚本由浏览器空闲时插入
+        if (open) expect(scripts[1]).toMatch(/"type":"application\/json","id":"pawnhabit-pvuv"/)
+        expect(scripts.join()).not.toMatch(/"src"|plausible|guard-token|guard-project/)
         expect(await headScripts('client', pathname), `${locale} ${pathname}`).toEqual(scripts)
       }
     }
@@ -86,5 +94,6 @@ it('配了统计参数，根布局各语言、两端仍只输出同一条主题�
     overwriteGetLocale(() => baseLocale)
   }
   const source = readFileSync(new URL('../../routes/__root.tsx', import.meta.url), 'utf8')
-  expect(source).not.toMatch(/features\/analytics/)
+  // 其余统计（漏斗、首触 Cookie、Clarity）都挂在 ProductAnalytics 与 analyticsHeadScripts 上
+  expect(source).not.toMatch(/ProductAnalytics|analyticsHeadScripts/)
 })

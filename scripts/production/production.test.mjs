@@ -762,11 +762,11 @@ test('pvuv vars: PVUV_SITES must parse, PVUV_SITE must be one id, staging and pr
     checkEnvs('web', config({ PVUV_SITE: 'a b' }, {})).join(),
     /env\.staging PVUV_SITE "a b" is not a valid site id/,
   )
-  // 本仓库的 wrangler：实际存在的环境都为空值
+  // 本仓库的 wrangler：只按域名映射，不留兜底（兜底会把别的访问地址也算进来）
   const web = wrangler('web')
   for (const environment of ['staging', 'production'].filter((name) => web.env[name])) {
     assert.equal(web.env[environment].vars.PVUV_SITE, '')
-    assert.equal(web.env[environment].vars.PVUV_SITES, '')
+    assert.equal(web.env[environment].vars.PVUV_SITES, 'pawnhabit.com=x72RADX2')
   }
   assert.deepEqual(checkEnvs('web', web, { accounts }), [])
 })

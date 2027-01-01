@@ -2,9 +2,12 @@ import { expect, type Page, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
 import { IDLE_TIMEOUT_MS } from '../src/features/app-shell/after-idle.ts'
 import { hydrated, message } from './fixtures.ts'
+import { interceptPvuv } from './pvuv-stub.ts'
 
 // 不带账号的站：公开页不加载横幅脚本，不请求会话、公告等接口，关闭的地址是带站点导航的 404。用 playwright.accountless.config.ts 运行。
 test.skip(templateConfig.auth.enabled, '本站带账号')
+
+test.beforeEach(({ context }) => interceptPvuv(context))
 
 /** 记录页面报错、发往服务端接口的请求和横幅脚本 */
 function watch(page: Page) {

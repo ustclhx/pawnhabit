@@ -1,4 +1,5 @@
 export {
+  clarityEnabled,
   normalizeSiteHost,
   type PlausibleSite,
   PVUV_API_ORIGIN,

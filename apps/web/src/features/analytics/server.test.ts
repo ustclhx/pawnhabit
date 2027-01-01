@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { templateConfig } from '../../server/template-config.ts'
 import { createSignUpRecorder, enqueueServerAnalytics } from './server.ts'
 
-// 本站关闭了统计：这些用例核对的是开启后的行为
+// 本站只开 pvuv 页面统计：这些用例核对的是选了漏斗工具时的行为
 Object.assign(templateConfig, { features: { ...templateConfig.features, analytics: true } })
 
 function harness() {

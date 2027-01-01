@@ -37,6 +37,7 @@ on:
       - 'apps/web/scripts/local-demo-build.mjs'
       - 'apps/web/scripts/og-images.ts'
       - 'apps/web/scripts/pricing-snapshot.ts'
+      - 'apps/web/scripts/public-pages.ts'
       - 'apps/web/scripts/public-read-function-ids.ts'
       - 'apps/web/scripts/strip-default-pieces.ts'
       - 'apps/web/scripts/web-alias.ts'

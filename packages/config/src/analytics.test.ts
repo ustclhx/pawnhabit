@@ -1,6 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { parsePlausibleSites, plausibleSite, pvuvSite, resolvePlausibleSite } from './analytics.ts'
+import {
+  clarityEnabled,
+  parsePlausibleSites,
+  plausibleSite,
+  pvuvSite,
+  resolvePlausibleSite,
+} from './analytics.ts'
 
 interface SitesCase {
   name: string
@@ -61,7 +67,8 @@ describe('plausibleSite 多站映射', () => {
     expect(
       plausibleSite('plausible', { ...env, PLAUSIBLE_DOMAIN: 'acme', PLAUSIBLE_SITES: 'bad' }),
     ).toBeNull()
-    expect(plausibleSite('posthog', { ...env, PLAUSIBLE_SITES: 'a.example=a' })).toBeNull()
+    for (const analytics of ['posthog', 'pvuv'] as const)
+      expect(plausibleSite(analytics, { ...env, PLAUSIBLE_SITES: 'a.example=a' })).toBeNull()
     expect(plausibleSite('plausible', { PLAUSIBLE_SITES: 'a.example=a' })).toBeNull()
   })
 })
@@ -75,7 +82,7 @@ describe('pvuvSite（add-growth-autoprovision 决策 7）', () => {
   })
 
   it('单站：与产品漏斗工具的选择无关', () => {
-    for (const analytics of ['plausible', 'posthog'] as const)
+    for (const analytics of ['plausible', 'posthog', 'pvuv'] as const)
       expect(pvuvSite(analytics, { PVUV_SITE: ' site_a ' })).toEqual({
         fallback: 'site_a',
         sites: {},
@@ -107,4 +114,14 @@ describe('pvuvSite（add-growth-autoprovision 决策 7）', () => {
     expect(pvuvSite('plausible', { PVUV_SITE: 'a b' })).toBeNull()
     expect(pvuvSite('plausible', { PVUV_SITE: 'a=b', PVUV_SITES: 'a.example=site_a' })).toBeNull()
   })
+})
+
+it('Clarity：项目 ID 格式正确才启用，只开 pvuv 的站残留 ID 也不启用', () => {
+  const on = (analytics: 'plausible' | 'posthog' | 'pvuv', clarityProjectId: string) =>
+    clarityEnabled({ features: { analytics }, analytics: { clarityProjectId } })
+  expect(on('plausible', ' abc123 ')).toBe(true)
+  expect(on('posthog', 'abc123')).toBe(true)
+  expect(on('pvuv', 'abc123')).toBe(false)
+  expect(on('plausible', '  ')).toBe(false)
+  expect(on('plausible', 'a/b')).toBe(false)
 })

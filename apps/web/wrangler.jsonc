@@ -127,9 +127,9 @@
         "SENTRY_ENVIRONMENT": "production",
         "PLAUSIBLE_DOMAIN": "",
         "PLAUSIBLE_HOST": "",
-        // pvuv 的公开 site id，可由 `pnpm growth:provision --only pvuv --write-config` 写入
+        // pvuv 的公开 site id，页面统计与爬虫上报共用。只写映射：PVUV_SITE 兜底会把别的访问地址也算进来
         "PVUV_SITE": "",
-        "PVUV_SITES": "",
+        "PVUV_SITES": "pawnhabit.com=x72RADX2",
         "APP_URL": "https://pawnhabit.com",
         "AI_TEXT_EGRESS": "direct"
       },

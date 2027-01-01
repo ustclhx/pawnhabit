@@ -13,6 +13,8 @@ import { localePath, otherLocales } from './locales.ts'
 import { pricingArea, routePricing, SUBSCRIPTION_CATALOG } from './pricing-catalog.ts'
 import { stubTurnstile } from './turnstile.ts'
 
+/** 选了漏斗工具才有首触归因 */
+const attribution = ['plausible', 'posthog'].includes(String(templateConfig.features.analytics))
 const hasPricingPage = templateConfig.billing.enabled || templateConfig.marketing.pricingPreview
 
 test('默认公开页面 head 不加载 PostHog 或 Cloudflare beacon，保留首屏主题脚本', async ({
@@ -40,11 +42,8 @@ test('默认公开页面 head 不加载 PostHog 或 Cloudflare beacon，保留�
 })
 
 test('首触 Cookie 只写一次，注册后绑定到用户，账号归因可查', async ({ page, context }) => {
-  // 本站根布局（routes/__root.tsx）不挂统计组件：只打开开关本用例会失败，须先在根布局接回
-  test.skip(
-    !templateConfig.features.analytics,
-    'features.analytics 已关闭且根布局没有接统计组件，不写首触 Cookie',
-  )
+  // 本站根布局（routes/__root.tsx）只挂 pvuv：换成漏斗工具时须先在根布局改挂 ProductAnalytics，否则本用例会失败
+  test.skip(!attribution, '没有漏斗工具（关闭统计或只开 pvuv），不写首触 Cookie')
   const sql = fixtureDb()
   const email = `attribution-${randomUUID()}@example.com`
   try {
@@ -72,8 +71,8 @@ test('首触 Cookie 只写一次，注册后绑定到用户，账号归因可查
   }
 })
 
-test('关闭统计时不写首触 Cookie，注册后没有归因记录', async ({ page, context }) => {
-  test.skip(Boolean(templateConfig.features.analytics), 'features.analytics 已开启')
+test('关闭统计或只开 pvuv 时不写首触 Cookie，注册后没有归因记录', async ({ page, context }) => {
+  test.skip(attribution, '选了漏斗工具')
   const sql = fixtureDb()
   const email = `no-attribution-${randomUUID()}@example.com`
   try {

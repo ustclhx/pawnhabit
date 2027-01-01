@@ -1,4 +1,4 @@
-import { resolvePlausibleSite } from '@pawnhabit/config'
+import { clarityEnabled, resolvePlausibleSite } from '@pawnhabit/config'
 import {
   analyticsDevice,
   analyticsProps,
@@ -44,7 +44,8 @@ function trackingAllowed(): boolean {
 
 function providerAllowed(): boolean {
   const { analytics } = templateConfig.features
-  if (analytics === false) return false
+  // 只开 pvuv 时不写首触 Cookie，也没有接收产品事件的工具；页面统计由 startPvuv 单独启动
+  if (analytics === false || analytics === 'pvuv') return false
   return analytics === 'posthog' ? mayCapture(templateConfig) : true
 }
 
@@ -107,9 +108,8 @@ function loadPlausible(scriptUrl: string, domain: string) {
  * 这一步只影响主动开启 Clarity 的站点。站内进入公开页面里带令牌的地址时不刷新，由 clarity-gate.ts 就地停掉。
  */
 export function startClarity(pathname: string) {
-  if (!CLARITY_BUNDLED) return
+  if (!CLARITY_BUNDLED || !clarityEnabled(templateConfig)) return
   const id = templateConfig.analytics.clarityProjectId.trim()
-  if (!id || !/^[a-z0-9]+$/i.test(id)) return
   const loaded = Boolean(document.getElementById(CLARITY_SCRIPT_ID))
   if (isAppAreaPath(pathname)) {
     if (loaded) window.location.reload()

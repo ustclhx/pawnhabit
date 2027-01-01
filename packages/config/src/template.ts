@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { normalizeSiteHost } from './analytics.ts'
+import { type AnalyticsTool, normalizeSiteHost } from './analytics.ts'
 import type { MediaPluginConfig } from './media.ts'
 import type { PluginConfigSection } from './plugins.ts'
 
@@ -441,9 +441,10 @@ export interface TemplateConfig<L extends string = string> {
     /**
      * 产品漏斗的唯一真相源，单选避免多套并行（docs/analytics.md）。
      * plausible：无 Cookie 统计，配置 PLAUSIBLE_DOMAIN / PLAUSIBLE_HOST 后才注入，长期词站可设 false；
-     * posthog：用户同意且未设置 DNT 时加载。
+     * posthog：用户同意且未设置 DNT 时加载；
+     * pvuv：只开 pvuv 页面统计，全员不用 Cookie（f.js 带 data-cookieless="always"），不写首触 Cookie、不记归因、不发产品事件。
      */
-    readonly analytics: 'plausible' | 'posthog' | false
+    readonly analytics: AnalyticsTool
     /** API Key 调用 /api/v1 */
     readonly publicApi: boolean
     readonly blog: boolean

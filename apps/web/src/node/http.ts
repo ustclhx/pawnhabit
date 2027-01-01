@@ -1,4 +1,4 @@
-import { plausibleSite, pvuvSite } from '@pawnhabit/config'
+import { clarityEnabled, plausibleSite, pvuvSite } from '@pawnhabit/config'
 import type { NodeEnv } from '@pawnhabit/config/node'
 import { createNodeRequestMetadata, withNodeRequestContext } from '@pawnhabit/platform/node'
 import { log } from '@pawnhabit/shared/log'
@@ -42,7 +42,7 @@ export async function fetch(request: ServerRequest): Promise<Response> {
         PLAUSIBLE_SITES: templateConfig.analytics.plausibleSites,
       })
     )?.origin,
-    clarity: Boolean(templateConfig.analytics.clarityProjectId.trim()),
+    clarity: clarityEnabled(templateConfig),
     // 与 Plausible 相同：运行时环境变量优先，预渲染页读 template.config.ts 的 analytics.pvuvSite(s)
     pvuv:
       (pvuvSite(templateConfig.features.analytics, process.env) ??

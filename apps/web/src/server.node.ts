@@ -1,4 +1,4 @@
-import { plausibleSite, pvuvSite } from '@pawnhabit/config'
+import { clarityEnabled, plausibleSite, pvuvSite } from '@pawnhabit/config'
 import { AppError, toErrorResponse } from '@pawnhabit/shared'
 import { log, redactConsoleErrors, withLogContext } from '@pawnhabit/shared/log'
 import { createStartHandler } from '@tanstack/react-start/server'
@@ -92,7 +92,7 @@ export default {
       noindex: isPrivateRoute(pathname, PRIVATE_ROUTES),
       nonce,
       analyticsOrigin: plausibleSite(templateConfig.features.analytics, process.env)?.origin,
-      clarity: Boolean(templateConfig.analytics.clarityProjectId.trim()),
+      clarity: clarityEnabled(templateConfig),
       pvuv: pvuvSite(templateConfig.features.analytics, process.env) !== null,
       storageOrigin: process.env.S3_ENDPOINT,
     })

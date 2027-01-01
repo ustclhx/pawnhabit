@@ -152,7 +152,7 @@ describe('数据库挂起时公开页的根布局与定价加载按时返回', (
     const [root, pricing] = await Promise.all([timed(() => loadRoot()), timed(loadPricing)])
     expect(root.ms).toBeLessThan(LIMIT_MS)
     expect(pricing.ms).toBeLessThan(PRICING_LIMIT_MS)
-    expect(root.value).toEqual({ appUrl: 'https://app.example' })
+    expect(root.value).toEqual({ appUrl: 'https://app.example', pvuv: null })
     // 构建快照的金额与可买状态未确认，不下发
     expect(pricing.value).toMatchObject({ plans: [], prices: [], snapshot: true })
     // 没有价格的页面不留在边缘或浏览器缓存里
@@ -171,7 +171,7 @@ describe('数据库挂起时公开页的根布局与定价加载按时返回', (
     expect(root.ms).toBeLessThan(LIMIT_MS)
     expect(pricing.ms).toBeLessThan(PRICING_LIMIT_MS)
     expect(root.value).toEqual(anonymous)
-    expect(Object.keys(root.value).sort()).toEqual(['appUrl'])
+    expect(Object.keys(root.value).sort()).toEqual(['appUrl', 'pvuv'])
     // 等定价的后台刷新连上，免得这条连接算进下一组用例
     await vi.waitFor(() => expect(connections).toBeGreaterThan(0))
   })
@@ -196,7 +196,7 @@ describe('定价页不让爬虫唤醒数据库', () => {
         loadRoot('/pricing'),
         createPricingCache().read(runtime, { plans: [], prices: [] }),
       ])
-      expect(Object.keys(root)).toEqual(['appUrl'])
+      expect(Object.keys(root).sort()).toEqual(['appUrl', 'pvuv'])
       expect(priced).toBe(catalog)
       await Promise.all(background)
       expect(background).toHaveLength(0)

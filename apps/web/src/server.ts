@@ -12,7 +12,7 @@
 // 启用插件（plugins.worker.gen.ts）的 fetch 前置处理在网关与 Start 之前依次调用，返回 Response 即结束；
 // 插件入口的具名导出（Durable Object 类等）由本入口原样导出，wrangler 绑定按类名引用。
 import { type AuthEmail, parseAuthEnv, type SendAuthEmail } from '@pawnhabit/auth'
-import { loadEnv, plausibleSite, pvuvSite } from '@pawnhabit/config'
+import { clarityEnabled, loadEnv, plausibleSite, pvuvSite } from '@pawnhabit/config'
 import type { Database } from '@pawnhabit/db'
 import {
   createCacheFailureMonitor,
@@ -144,7 +144,7 @@ export default {
       nonce,
       r2AccountId: env.R2_ACCOUNT_ID,
       analyticsOrigin: plausibleSite(templateConfig.features.analytics, env)?.origin,
-      clarity: Boolean(templateConfig.analytics.clarityProjectId.trim()),
+      clarity: clarityEnabled(templateConfig),
       pvuv: pvuvSite(templateConfig.features.analytics, env) !== null,
     }
     return withSecurityNonce(nonce, () =>
