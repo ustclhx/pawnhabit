@@ -11,15 +11,15 @@ esac
 here=$(cd "$(dirname "$0")" && pwd)
 out=$here/../../test-results/patrol
 
-# 限时短于 precheck 的限时：被 Orca 结束的话会当成跳过
-/usr/bin/perl -e 'alarm shift; exec @ARGV' "$limit" "$2" "$here/patrol.project.mjs" "$1"
+# 限时短于 precheck 的限时：被 Orca 结束的话会当成跳过。exec 失败时 perl 默认以 0 退出，改成惯用的 127
+/usr/bin/perl -e 'alarm shift; exec @ARGV; exit 127' "$limit" "$2" "$here/patrol.project.mjs" "$1"
 code=$?
 case $code in
   10) exit 1 ;;
   11) exit 0 ;;
 esac
 
-at=$(date '+%Y-%m-%d %H:%M:%S %z')
+at=$(date '+%Y-%m-%d %H:%M:%S %z' | sed 's/..$/:&/')
 text="# 巡检结果：巡检脚本没跑起来
 
 入口：${label}（${mode}）

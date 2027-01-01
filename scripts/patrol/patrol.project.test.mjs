@@ -646,7 +646,9 @@ describe('启动器', () => {
         /^# 巡检结果：巡检脚本没跑起来\n\n入口：每小时巡检（hourly）\n时间：\d{4}-/,
       )
       assert.equal(report, output)
+      assert.match(output, /时间：[\d-]+ [\d:]+ [+-]\d\d:\d\d（本机时间）/)
       assert.match(log, /\thourly\t脚本没跑起来\t退出码 \d+\n$/)
+      if (name === 'Node 路径写错') assert.match(output, /退出码 127/)
     })
 
   test('说明写不进去：照样唤醒', async () => {
