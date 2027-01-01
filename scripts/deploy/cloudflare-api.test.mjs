@@ -587,3 +587,24 @@ for (const kind of ['kv', 'queue', 'hyperdrive']) {
     )
   })
 }
+
+for (const [kind, limit] of [
+  ['kv', 1000],
+  ['queue', 500],
+  ['hyperdrive', 100],
+])
+  test(`${kind} list: a page size above the requested one cannot make a full page look last`, async () => {
+    const full = Array.from({ length: limit }, (_, i) => `n${i}`)
+    const { client, queries } = paged([
+      pageOf(kind, full, { page: 1, per_page: limit + 1 }),
+      pageOf(kind, ['target'], { page: 2 }),
+    ])
+    await assert.rejects(client.list(kind), /列表失败：分页信息不对/)
+    assert.equal(queries.length, 1)
+    assert.match(queries[0], new RegExp(`per_page=${limit}$`))
+    const same = paged([
+      pageOf(kind, full, { page: 1, per_page: limit }),
+      pageOf(kind, ['target'], { page: 2 }),
+    ])
+    assert.equal((await same.client.list(kind)).length, limit + 1)
+  })

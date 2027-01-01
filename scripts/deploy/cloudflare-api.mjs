@@ -362,13 +362,15 @@ export function createCloudflareApi({
   }
 
   /** 分页字段可以不给；给了就得是范围内的整数，返回的页码要和请求的一致。 */
-  function pageInfo(kind, info, page, length) {
+  function pageInfo(kind, info, { page, perPage, length }) {
     if (info === undefined || info === null) return {}
     const within = (value, min) => value === undefined || (Number.isInteger(value) && value >= min)
     if (
       !isRecord(info) ||
       ![undefined, page].includes(info.page) ||
       !within(info.per_page, length) ||
+      // 页大小比请求的还大，满页会被当成短末页
+      info.per_page > perPage ||
       !within(info.total_count, 0) ||
       !within(info.total_pages, 0)
     )
@@ -392,7 +394,11 @@ export function createCloudflareApi({
       // 重复的 ID 说明同一页又发了一遍，算进条数会以为读完了
       if (new Set(items.map((item) => item.id)).size !== items.length)
         throw malformed(kind, 'list', '分页内容重复')
-      const info = pageInfo(kind, payload.result_info, page, result.length)
+      const info = pageInfo(kind, payload.result_info, {
+        page,
+        perPage,
+        length: result.length,
+      })
       totalCount = larger(totalCount, info.total_count)
       totalPages = larger(totalPages, info.total_pages)
       const more = items.length < (totalCount ?? 0) || page < (totalPages ?? 0)

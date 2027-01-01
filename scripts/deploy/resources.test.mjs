@@ -152,6 +152,11 @@ for (const [kind, path] of [
             () => '{"success":true,"result":[],"result_info":{"page":1,"total_count":"2"}}',
             '分页信息不对',
           ],
+          [
+            '页大小超过请求值',
+            () => '{"success":true,"result":[],"result_info":{"page":1,"per_page":1001}}',
+            '分页信息不对',
+          ],
         ]),
     [
       '名称是空白',
