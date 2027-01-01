@@ -3,6 +3,7 @@ import { MarketingShell } from '../marketing/marketing-shell.tsx'
 import { HABITS_TITLE, HOME_INTRO, HOW_IT_WORKS, HOW_IT_WORKS_TITLE } from './copy.ts'
 import { Example, HomeSection } from './example.tsx'
 import { HabitList } from './habit-list.tsx'
+import { HomeGuide } from './home-guide-sections.tsx'
 import { GameImport, SampleGames } from './import/game-import.tsx'
 import { handOver } from './import/handoff.ts'
 import { PlanTable } from './plan-table.tsx'
@@ -40,6 +41,7 @@ export function HomePage() {
         <HomeSection title="Planned pricing">
           <PlanTable />
         </HomeSection>
+        <HomeGuide />
         <p data-testid="version" className="sr-only">
           v{__APP_VERSION__}
         </p>

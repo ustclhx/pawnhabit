@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, type Page, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
+import { CHESS_PAGES } from '../src/features/chess/pages.ts'
 import { hydrated } from './fixtures.ts'
 import { interceptPvuv, PVUV_E2E_SITE } from './pvuv-stub.ts'
 
@@ -176,6 +177,10 @@ test('填用户名、粘贴棋谱、页面报错后，上报里没有它们', as
   await counting(pvuv)
   await page.locator('input[name="username"]').fill(PLAYER)
   await page.locator('button[name="platform"]').first().click()
+  // 提交后换到复盘页：地址先变，首页表单随后才换掉。等到只剩复盘页那一份且可以提交再填，否则棋谱会跟着旧表单丢掉
+  await page.waitForURL('**/chess-review')
+  await expect(page.locator('h1')).toHaveText(CHESS_PAGES.review.h1)
+  await expect(page.locator('form:has(textarea[name="pgn"]) button[type="submit"]')).toBeEnabled()
   // 对局列表这类按钮的文字里有棋手名；报错也可能夹带输入
   await page.evaluate(
     ({ player, pgn }) => {

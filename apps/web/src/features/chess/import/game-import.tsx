@@ -2,6 +2,7 @@ import { Button, Input, Label, Textarea } from '@pawnhabit/ui'
 import { Link } from '@tanstack/react-router'
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
 import { SAMPLE_GAMES } from '../data/samples.ts'
+import { REPORT_GAMES } from '../limits.ts'
 import { isPlatform, PLATFORM_NAMES } from './games.ts'
 import type { GameRequest } from './handoff.ts'
 
@@ -16,8 +17,8 @@ const COPY = {
       'New Chess.com games can take up to 12 hours to appear. To analyze one sooner, paste its PGN.',
   },
   report: {
-    title: 'Check your last 30 games',
-    paste: 'Or paste up to 30 games (PGN)',
+    title: `Check up to ${REPORT_GAMES} games`,
+    paste: `Or paste up to ${REPORT_GAMES} games (PGN)`,
     submit: 'Check these games',
     delay:
       'New Chess.com games can take up to 12 hours to appear. To include newer games, paste their PGN.',

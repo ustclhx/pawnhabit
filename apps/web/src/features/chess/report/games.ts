@@ -8,9 +8,8 @@ import {
   sameGame,
   splitGames,
 } from '../game/pgn.ts'
+import { REPORT_GAMES } from '../limits.ts'
 
-/** 一份报告最多看几盘 */
-export const REPORT_GAMES = 30
 /** 不到 5 回合就结束的多半是掉线或放弃，不算一盘 */
 const MIN_PLIES = 10
 
